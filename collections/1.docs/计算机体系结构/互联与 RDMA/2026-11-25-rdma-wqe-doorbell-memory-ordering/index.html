@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序 - HexWiki</title>
+<meta name="description" content="文档与笔记">
+<link rel="canonical" href="https://wanger-sjtu.github.io/hexowiki/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-11-25-rdma-wqe-doorbell-memory-ordering/">
+
+<meta property="og:site_name" content="HexWiki">
+<meta property="og:title" content="RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序">
+<meta property="og:description" content="文档与笔记">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://wanger-sjtu.github.io/hexowiki/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-11-25-rdma-wqe-doorbell-memory-ordering/">
+
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101418" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/hexowiki/images/hexowiki/logo.svg">
+
+<link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
+
+<script>
+  /* 在首次绘制前应用主题，避免闪白 */
+  (function () {
+    var root = document.documentElement;
+    var theme = null;
+    try { theme = localStorage.getItem('hexowiki.theme'); } catch (e) {}
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+    root.setAttribute('data-theme', theme);
+    root.style.colorScheme = theme;
+    try {
+      var sidebar = localStorage.getItem('hexowiki.sidebar');
+      if (sidebar === 'collapsed') root.setAttribute('data-sidebar', 'collapsed');
+    } catch (e) {}
+  })();
+</script>
+
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body class="wiki-body" data-root="/hexowiki/" data-layout="post" data-table-scroll="on" data-missing-toast="红链：该条目尚未创建，欢迎参与贡献。">
+  <a class="skip-link" href="#wiki-main">跳到正文</a>
+
+  
+<header class="wiki-header" role="banner">
+  <button class="menu-toggle" type="button" data-menu-toggle aria-controls="wiki-sidebar" aria-expanded="false" aria-label="打开导航" title="打开导航" data-label-open="打开导航" data-label-close="关闭导航">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d="M2.5 5h15M2.5 10h15M2.5 15h15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+  </button>
+
+  <a class="wiki-header__brand" href="/hexowiki/" title="来自 HexWiki，自由的知识库" aria-label="HexWiki — 来自 HexWiki，自由的知识库">
+    <span class="wiki-header__logo" aria-hidden="true">
+      <svg width="38" height="38" viewBox="0 0 48 48" focusable="false">
+        <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="2" opacity="0.75"/>
+        <ellipse cx="24" cy="24" rx="9.5" ry="21" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <ellipse cx="24" cy="24" rx="21" ry="8.5" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <path d="M3.6 18h40.8M3.6 30h40.8" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <circle cx="24" cy="24" r="10" fill="var(--bg, #fff)" stroke="var(--link, #3366cc)" stroke-width="1.6"/>
+        <text x="24" y="29.6" font-family="Georgia, 'Times New Roman', serif" font-size="15" font-weight="600" fill="currentColor" text-anchor="middle">W</text>
+      </svg>
+    </span>
+    <span class="wiki-header__wordmark">
+      <span class="wiki-header__title">HexWiki</span>
+      <span class="wiki-header__tagline">文档与笔记</span>
+    </span>
+  </a>
+
+  
+  <form class="wiki-search" role="search" action="/hexowiki/collections/" method="get" data-search-form data-src="/hexowiki/wiki-search.json?v=0.3.9" data-limit="8">
+    <label class="visually-hidden" for="wiki-search-input">搜索本站</label>
+    <svg class="wiki-search__icon" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+      <path d="m12.8 12.8 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <input class="wiki-search__input" id="wiki-search-input" type="search" name="q" placeholder="搜索 HexWiki" autocomplete="off" spellcheck="false"
+      aria-label="搜索本站" aria-autocomplete="list" aria-controls="search-suggest" aria-expanded="false" role="combobox">
+    <kbd class="wiki-search__kbd" aria-hidden="true">/</kbd>
+    <button class="wiki-search__button" type="submit">
+      <span class="wiki-search__button-text">搜索</span>
+    </button>
+    <div class="search-suggest" id="search-suggest" role="listbox" aria-label="搜索本站" data-empty="没有找到匹配的条目" data-loading="正在搜索…" hidden></div>
+  </form>
+  
+
+  <nav class="wiki-header__nav" aria-label="工具">
+    
+    <a class="wiki-header__link" href="/hexowiki/collections/">文档库</a>
+    <button class="wiki-header__link wiki-header__link--rag" type="button" data-rag-open aria-controls="rag-chat-panel" aria-expanded="false">问答</button>
+    <a class="wiki-header__link" href="/hexowiki/tags/">标签</a>
+    
+    
+    
+    
+    
+    <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="切换深色模式" title="切换深色模式" data-label-light="浅色模式" data-label-dark="深色模式">
+      <svg class="theme-toggle__icon theme-toggle__icon--sun" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+      <svg class="theme-toggle__icon theme-toggle__icon--moon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg>
+    </button>
+    
+  </nav>
+</header>
+
+
+  <div class="wiki-shell" id="wiki-shell">
+    
+<aside class="wiki-sidebar" id="wiki-sidebar" aria-label="来自 HexWiki，自由的知识库">
+  <div class="wiki-sidebar__inner">
+    <div class="wiki-sidebar__top">
+      <span class="wiki-sidebar__heading">文档目录<span class="wiki-sidebar__count">1782</span></span>
+      <div class="wiki-sidebar__actions">
+        <button class="sidebar-collapse" type="button" data-sidebar-collapse aria-label="隐藏导航" title="隐藏导航">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M10.5 3.5 6 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    
+    <div class="sidebar-search">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <label class="visually-hidden" for="nav-tree-filter">筛选目录</label>
+      <input class="nav-tree__filter" id="nav-tree-filter" type="search" placeholder="搜索文档、目录…" aria-label="筛选目录" autocomplete="off" data-nav-filter>
+      <kbd>/</kbd>
+    </div>
+    
+
+    <nav class="wiki-sidebar__nav" aria-label="工具">
+      
+
+<div class="nav-tree" data-nav-tree>
+  <div data-nav-part="wiki"><ul class="nav-tree__list" data-depth="0"><li class="nav-tree__item nav-tree__group is-open" data-nav-type="group"><button class="nav-tree__toggle" type="button" aria-expanded="true" aria-controls="nav-children-0" data-nav-key="group:工程笔记"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tree__label">工程笔记</span><span class="nav-tree__badge">2</span></button><div class="nav-tree__children" id="nav-children-0"><ul class="nav-tree__list" data-depth="1"><li class="nav-tree__item" data-nav-type="page"><a class="nav-tree__link" href="/hexowiki/wiki/2026-10-30-freetoken-cpu-mem-jit/"><span class="nav-tree__link-text">FreeToken 推理链路与 JIT</span></a></li><li class="nav-tree__item" data-nav-type="page"><a class="nav-tree__link" href="/hexowiki/wiki/2026-10-31-prefill-compute-loading/"><span class="nav-tree__link-text">Prefill 计算与专家加载</span></a></li></ul></div></li></ul></div>
+  
+  <ul class="nav-tree__list" data-depth="0" data-nav-part="docs">
+    <li class="nav-tree__item" data-nav-type="page">
+      <a class="nav-tree__link" href="/hexowiki/collections/">
+        <span class="nav-tree__link-text">文档库</span>
+        <span class="nav-tree__badge">1782</span>
+      </a>
+    </li>
+    <li class="nav-tree__item nav-tree__group is-open" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="true" aria-controls="docs-children-0" data-nav-key="doc:1.docs"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/"><span class="nav-tree__link-text">1.docs</span><span class="nav-tree__badge">1781</span></a></div><div class="nav-tree__children" id="docs-children-0"><ul class="nav-tree__list" data-depth="1"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-1" data-nav-key="doc:1.docs/计算机体系结构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/"><span class="nav-tree__link-text">计算机体系结构</span><span class="nav-tree__badge">406</span></a></div><div class="nav-tree__children" id="docs-children-1" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/互联与-RDMA/"><span class="nav-tree__link-text">互联与 RDMA</span><span class="nav-tree__badge">80</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/AI-芯片与-NPU/"><span class="nav-tree__link-text">AI 芯片与 NPU</span><span class="nav-tree__badge">63</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/GPU-微架构与调度/"><span class="nav-tree__link-text">GPU 微架构与调度</span><span class="nav-tree__badge">44</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/Cache-与内存层次/"><span class="nav-tree__link-text">Cache 与内存层次</span><span class="nav-tree__badge">30</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/虚拟内存与页表/"><span class="nav-tree__link-text">虚拟内存与页表</span><span class="nav-tree__badge">27</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/GEMM-与算子优化/"><span class="nav-tree__link-text">GEMM 与算子优化</span><span class="nav-tree__badge">25</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/内存与-DRAM/"><span class="nav-tree__link-text">内存与 DRAM</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/内存模型与同步/"><span class="nav-tree__link-text">内存模型与同步</span><span class="nav-tree__badge">17</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/流水线与-CPU-微结构/"><span class="nav-tree__link-text">流水线与 CPU 微结构</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/编译器与-IR/"><span class="nav-tree__link-text">编译器与 IR</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/学习资源与路线/"><span class="nav-tree__link-text">学习资源与路线</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/ARM-架构实践/"><span class="nav-tree__link-text">ARM 架构实践</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/性能分析与-Roofline/"><span class="nav-tree__link-text">性能分析与 Roofline</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/NEON-与移动端优化/"><span class="nav-tree__link-text">NEON 与移动端优化</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/SIMD-与向量化/"><span class="nav-tree__link-text">SIMD 与向量化</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/存储与闪存/"><span class="nav-tree__link-text">存储与闪存</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/性能分析与-TMA/"><span class="nav-tree__link-text">性能分析与 TMA</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/ARM-SVE-指令集/"><span class="nav-tree__link-text">ARM SVE 指令集</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/图形与渲染/"><span class="nav-tree__link-text">图形与渲染</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/指令集与嵌套并行/"><span class="nav-tree__link-text">指令集与嵌套并行</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-22" data-nav-key="doc:1.docs/LLM 推理与架构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/"><span class="nav-tree__link-text">LLM 推理与架构</span><span class="nav-tree__badge">285</span></a></div><div class="nav-tree__children" id="docs-children-22" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/注意力机制与架构之争/"><span class="nav-tree__link-text">注意力机制与架构之争</span><span class="nav-tree__badge">45</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推理系统与内存管理/"><span class="nav-tree__link-text">推理系统与内存管理</span><span class="nav-tree__badge">43</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/KV-Cache-与显存优化/"><span class="nav-tree__link-text">KV Cache 与显存优化</span><span class="nav-tree__badge">42</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/MoE/"><span class="nav-tree__link-text">MoE</span><span class="nav-tree__badge">34</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推测解码/"><span class="nav-tree__link-text">推测解码</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/分布式训练/"><span class="nav-tree__link-text">分布式训练</span><span class="nav-tree__badge">16</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/投机解码/"><span class="nav-tree__link-text">投机解码</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/上下文扩展与位置编码/"><span class="nav-tree__link-text">上下文扩展与位置编码</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/微调与适配器/"><span class="nav-tree__link-text">微调与适配器</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/预训练语言模型/"><span class="nav-tree__link-text">预训练语言模型</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推理优化/"><span class="nav-tree__link-text">推理优化</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/稀疏注意力与稀疏计算/"><span class="nav-tree__link-text">稀疏注意力与稀疏计算</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/解码与采样/"><span class="nav-tree__link-text">解码与采样</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/KV-Cache优化/"><span class="nav-tree__link-text">KV Cache优化</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/词向量与表征/"><span class="nav-tree__link-text">词向量与表征</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/端侧推理优化/"><span class="nav-tree__link-text">端侧推理优化</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/训练显存与激活卸载/"><span class="nav-tree__link-text">训练显存与激活卸载</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-41" data-nav-key="doc:1.docs/系统与性能"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/"><span class="nav-tree__link-text">系统与性能</span><span class="nav-tree__badge">219</span></a></div><div class="nav-tree__children" id="docs-children-41" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/深度学习编译器/"><span class="nav-tree__link-text">深度学习编译器</span><span class="nav-tree__badge">41</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/GPU-算子优化/"><span class="nav-tree__link-text">GPU 算子优化</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/存储与闪存/"><span class="nav-tree__link-text">存储与闪存</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/内核与系统机制/"><span class="nav-tree__link-text">内核与系统机制</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/开发环境与工具链/"><span class="nav-tree__link-text">开发环境与工具链</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/性能瓶颈分析/"><span class="nav-tree__link-text">性能瓶颈分析</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/C-语言与-ABI/"><span class="nav-tree__link-text">C++ 语言与 ABI</span><span class="nav-tree__badge">14</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/并发与线程模型/"><span class="nav-tree__link-text">并发与线程模型</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/CPU-微架构/"><span class="nav-tree__link-text">CPU 微架构</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/系统底层与裸机编程/"><span class="nav-tree__link-text">系统底层与裸机编程</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/移动端-CPU-优化/"><span class="nav-tree__link-text">移动端 CPU 优化</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/内存池与分配器/"><span class="nav-tree__link-text">内存池与分配器</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/SIMD-与向量化/"><span class="nav-tree__link-text">SIMD 与向量化</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/计算库与硬件加速/"><span class="nav-tree__link-text">计算库与硬件加速</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/CuTe-与布局抽象/"><span class="nav-tree__link-text">CuTe 与布局抽象</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/DMA-与数据搬运/"><span class="nav-tree__link-text">DMA 与数据搬运</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/移动端开发/"><span class="nav-tree__link-text">移动端开发</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-59" data-nav-key="doc:1.docs/AI 工程"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/"><span class="nav-tree__link-text">AI 工程</span><span class="nav-tree__badge">163</span></a></div><div class="nav-tree__children" id="docs-children-59" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/RL-Infra/"><span class="nav-tree__link-text">RL Infra</span><span class="nav-tree__badge">22</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-框架与范式/"><span class="nav-tree__link-text">Agent 框架与范式</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Harness-工程/"><span class="nav-tree__link-text">Harness 工程</span><span class="nav-tree__badge">17</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/求职与面经/"><span class="nav-tree__link-text">求职与面经</span><span class="nav-tree__badge">14</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-记忆与上下文/"><span class="nav-tree__link-text">Agent 记忆与上下文</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-编程实践/"><span class="nav-tree__link-text">AI 编程实践</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/LLM-使用方法/"><span class="nav-tree__link-text">LLM 使用方法</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-工程实践/"><span class="nav-tree__link-text">Agent 工程实践</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-资讯速递/"><span class="nav-tree__link-text">AI 资讯速递</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Skill-工程/"><span class="nav-tree__link-text">Skill 工程</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-时代的研发组织/"><span class="nav-tree__link-text">AI 时代的研发组织</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/LLM-native-应用策略/"><span class="nav-tree__link-text">LLM-native 应用策略</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/上下文工程/"><span class="nav-tree__link-text">上下文工程</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-验证与架构/"><span class="nav-tree__link-text">Agent 验证与架构</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/结构化输出/"><span class="nav-tree__link-text">结构化输出</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-76" data-nav-key="doc:1.docs/观点与行业观察"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/"><span class="nav-tree__link-text">观点与行业观察</span><span class="nav-tree__badge">88</span></a></div><div class="nav-tree__children" id="docs-children-76" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/社会观察/"><span class="nav-tree__link-text">社会观察</span><span class="nav-tree__badge">26</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/职场/"><span class="nav-tree__link-text">职场</span><span class="nav-tree__badge">22</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/科技产业观察/"><span class="nav-tree__link-text">科技产业观察</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/表征与知识/"><span class="nav-tree__link-text">表征与知识</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/互联网生态/"><span class="nav-tree__link-text">互联网生态</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/大模型竞争力/"><span class="nav-tree__link-text">大模型竞争力</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/工程师转型/"><span class="nav-tree__link-text">工程师转型</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/开源与闭源之争/"><span class="nav-tree__link-text">开源与闭源之争</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/碎片想法/"><span class="nav-tree__link-text">碎片想法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/行业大模型之辩/"><span class="nav-tree__link-text">行业大模型之辩</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-87" data-nav-key="doc:1.docs/机器学习"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/"><span class="nav-tree__link-text">机器学习</span><span class="nav-tree__badge">74</span></a></div><div class="nav-tree__children" id="docs-children-87" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/学习理论/"><span class="nav-tree__link-text">学习理论</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/训练技巧/"><span class="nav-tree__link-text">训练技巧</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/优化器/"><span class="nav-tree__link-text">优化器</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/Scaling-Law/"><span class="nav-tree__link-text">Scaling Law</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/概率与不确定性/"><span class="nav-tree__link-text">概率与不确定性</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/RL-与-Scaling/"><span class="nav-tree__link-text">RL 与 Scaling</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/数据与评估/"><span class="nav-tree__link-text">数据与评估</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/优化算法/"><span class="nav-tree__link-text">优化算法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/信号处理与算法/"><span class="nav-tree__link-text">信号处理与算法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/半监督学习/"><span class="nav-tree__link-text">半监督学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/少样本学习/"><span class="nav-tree__link-text">少样本学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/弱监督学习/"><span class="nav-tree__link-text">弱监督学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/损失函数/"><span class="nav-tree__link-text">损失函数</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/推荐系统/"><span class="nav-tree__link-text">推荐系统</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/自监督学习/"><span class="nav-tree__link-text">自监督学习</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-103" data-nav-key="doc:1.docs/RAG 与搜索"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/"><span class="nav-tree__link-text">RAG 与搜索</span><span class="nav-tree__badge">71</span></a></div><div class="nav-tree__children" id="docs-children-103" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/检索优化/"><span class="nav-tree__link-text">检索优化</span><span class="nav-tree__badge">15</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/Embedding-模型/"><span class="nav-tree__link-text">Embedding 模型</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/高级-RAG-技术/"><span class="nav-tree__link-text">高级 RAG 技术</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/长上下文与-RAG-之争/"><span class="nav-tree__link-text">长上下文与 RAG 之争</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/RAG-框架/"><span class="nav-tree__link-text">RAG 框架</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/RAG-评估/"><span class="nav-tree__link-text">RAG 评估</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/文本分块/"><span class="nav-tree__link-text">文本分块</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/向量数据库/"><span class="nav-tree__link-text">向量数据库</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/LLM-与信息检索/"><span class="nav-tree__link-text">LLM 与信息检索</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-113" data-nav-key="doc:1.docs/经济与金融"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/"><span class="nav-tree__link-text">经济与金融</span><span class="nav-tree__badge">56</span></a></div><div class="nav-tree__children" id="docs-children-113" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/投资与周期/"><span class="nav-tree__link-text">投资与周期</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/宏观分析/"><span class="nav-tree__link-text">宏观分析</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/AI-与实体经济/"><span class="nav-tree__link-text">AI 与实体经济</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/房地产/"><span class="nav-tree__link-text">房地产</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/区域发展与政策/"><span class="nav-tree__link-text">区域发展与政策</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/半导体与存储周期/"><span class="nav-tree__link-text">半导体与存储周期</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/量化与投资/"><span class="nav-tree__link-text">量化与投资</span><span class="nav-tree__badge">4</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-121" data-nav-key="doc:1.docs/计算机视觉"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/"><span class="nav-tree__link-text">计算机视觉</span><span class="nav-tree__badge">55</span></a></div><div class="nav-tree__children" id="docs-children-121" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/目标检测/"><span class="nav-tree__link-text">目标检测</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/图像增强/"><span class="nav-tree__link-text">图像增强</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/三维重建/"><span class="nav-tree__link-text">三维重建</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/分割网络/"><span class="nav-tree__link-text">分割网络</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/任务体系与迁移学习/"><span class="nav-tree__link-text">任务体系与迁移学习</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/计算摄影与-ISP/"><span class="nav-tree__link-text">计算摄影与 ISP</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/三维重建与渲染/"><span class="nav-tree__link-text">三维重建与渲染</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/具身智能与机器人/"><span class="nav-tree__link-text">具身智能与机器人</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/卷积与位置编码/"><span class="nav-tree__link-text">卷积与位置编码</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/可解释性与可视化/"><span class="nav-tree__link-text">可解释性与可视化</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/图形与渲染/"><span class="nav-tree__link-text">图形与渲染</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/手机影像/"><span class="nav-tree__link-text">手机影像</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/自动驾驶/"><span class="nav-tree__link-text">自动驾驶</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-135" data-nav-key="doc:1.docs/生活与健康"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/"><span class="nav-tree__link-text">生活与健康</span><span class="nav-tree__badge">53</span></a></div><div class="nav-tree__children" id="docs-children-135" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/探店美食/"><span class="nav-tree__link-text">探店美食</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/家庭教育/"><span class="nav-tree__link-text">家庭教育</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/趣味视频/"><span class="nav-tree__link-text">趣味视频</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/家常菜谱/"><span class="nav-tree__link-text">家常菜谱</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/旅行攻略/"><span class="nav-tree__link-text">旅行攻略</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-141" data-nav-key="doc:1.docs/学习资源"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">52</span></a></div><div class="nav-tree__children" id="docs-children-141" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/从零训练教程/"><span class="nav-tree__link-text">从零训练教程</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/博客推荐/"><span class="nav-tree__link-text">博客推荐</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/主题书单/"><span class="nav-tree__link-text">主题书单</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/公开课程/"><span class="nav-tree__link-text">公开课程</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/学习方法与路径/"><span class="nav-tree__link-text">学习方法与路径</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/面试与学习路线/"><span class="nav-tree__link-text">面试与学习路线</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-148" data-nav-key="doc:1.docs/深度学习架构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/"><span class="nav-tree__link-text">深度学习架构</span><span class="nav-tree__badge">50</span></a></div><div class="nav-tree__children" id="docs-children-148" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/机制思考/"><span class="nav-tree__link-text">机制思考</span><span class="nav-tree__badge">15</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/算子实现与卷积/"><span class="nav-tree__link-text">算子实现与卷积</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/Transformer-组件/"><span class="nav-tree__link-text">Transformer 组件</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/归一化/"><span class="nav-tree__link-text">归一化</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/残差与连接机制/"><span class="nav-tree__link-text">残差与连接机制</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/开源模型观察/"><span class="nav-tree__link-text">开源模型观察</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/注意力机制/"><span class="nav-tree__link-text">注意力机制</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/稀疏性与剪枝/"><span class="nav-tree__link-text">稀疏性与剪枝</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/训练框架/"><span class="nav-tree__link-text">训练框架</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-158" data-nav-key="doc:1.docs/模型量化与压缩"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/"><span class="nav-tree__link-text">模型量化与压缩</span><span class="nav-tree__badge">40</span></a></div><div class="nav-tree__children" id="docs-children-158" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/量化实践/"><span class="nav-tree__link-text">量化实践</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/端侧部署适配/"><span class="nav-tree__link-text">端侧部署适配</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/训练后量化/"><span class="nav-tree__link-text">训练后量化</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/低精度训练/"><span class="nav-tree__link-text">低精度训练</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/浮点数格式与数值精度/"><span class="nav-tree__link-text">浮点数格式与数值精度</span><span class="nav-tree__badge">3</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-164" data-nav-key="doc:1.docs/软件工程"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/"><span class="nav-tree__link-text">软件工程</span><span class="nav-tree__badge">40</span></a></div><div class="nav-tree__children" id="docs-children-164" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/软件架构/"><span class="nav-tree__link-text">软件架构</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/架构抽象与封装/"><span class="nav-tree__link-text">架构抽象与封装</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/团队协作/"><span class="nav-tree__link-text">团队协作</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/算法与数据结构/"><span class="nav-tree__link-text">算法与数据结构</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/职业成长/"><span class="nav-tree__link-text">职业成长</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-170" data-nav-key="doc:1.docs/商业与思考"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/"><span class="nav-tree__link-text">商业与思考</span><span class="nav-tree__badge">38</span></a></div><div class="nav-tree__children" id="docs-children-170" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/管理与领导力/"><span class="nav-tree__link-text">管理与领导力</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/IPO-与资本/"><span class="nav-tree__link-text">IPO 与资本</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/职场/"><span class="nav-tree__link-text">职场</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-174" data-nav-key="doc:1.docs/多模态与生成"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/"><span class="nav-tree__link-text">多模态与生成</span><span class="nav-tree__badge">34</span></a></div><div class="nav-tree__children" id="docs-children-174" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/视觉语言对齐/"><span class="nav-tree__link-text">视觉语言对齐</span><span class="nav-tree__badge">12</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/视频生成/"><span class="nav-tree__link-text">视频生成</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/语音与音频/"><span class="nav-tree__link-text">语音与音频</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/UI-理解/"><span class="nav-tree__link-text">UI 理解</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/可控生成/"><span class="nav-tree__link-text">可控生成</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/图像生成工具/"><span class="nav-tree__link-text">图像生成工具</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/多模态幻觉与评估/"><span class="nav-tree__link-text">多模态幻觉与评估</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-182" data-nav-key="doc:1.docs/历史与人文"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/"><span class="nav-tree__link-text">历史与人文</span><span class="nav-tree__badge">23</span></a></div><div class="nav-tree__children" id="docs-children-182" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/中国历史/"><span class="nav-tree__link-text">中国历史</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/哲学与宗教/"><span class="nav-tree__link-text">哲学与宗教</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/科技史话/"><span class="nav-tree__link-text">科技史话</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/诗词与文学/"><span class="nav-tree__link-text">诗词与文学</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-187" data-nav-key="doc:1.docs/工具与工作流"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/"><span class="nav-tree__link-text">工具与工作流</span><span class="nav-tree__badge">20</span></a></div><div class="nav-tree__children" id="docs-children-187" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/Skill-工程/"><span class="nav-tree__link-text">Skill 工程</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/知识管理/"><span class="nav-tree__link-text">知识管理</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/AI-编程工具/"><span class="nav-tree__link-text">AI 编程工具</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/素材采集/"><span class="nav-tree__link-text">素材采集</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-192" data-nav-key="doc:1.docs/AI 应用"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-应用/"><span class="nav-tree__link-text">AI 应用</span><span class="nav-tree__badge">9</span></a></div><div class="nav-tree__children" id="docs-children-192" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-应用/本地语义搜索/"><span class="nav-tree__link-text">本地语义搜索</span><span class="nav-tree__badge">3</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生成模型/"><span class="nav-tree__link-text">生成模型</span><span class="nav-tree__badge">4</span></a></div></li></ul></div></li>
+  </ul>
+  
+</div>
+
+
+    </nav>
+
+    
+    <div class="sidebar-status">
+      <span class="live-dot"></span>
+      <span>1782 篇文档 · 195 个目录</span>
+    </div>
+    
+
+    
+
+    <div class="sidebar-tools">
+      
+      
+      
+      <a class="sidebar-tools__link" href="/hexowiki/collections/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3.5h4.2c.7 0 1.3.6 1.3 1.3v8.7c0-.8-.6-1.4-1.3-1.4H2.5zM13.5 3.5H9.3c-.7 0-1.3.6-1.3 1.3v8.7c0-.8.6-1.4 1.3-1.4h4.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        <span>文档库</span>
+      </a>
+      
+      <a class="sidebar-tools__link" href="/hexowiki/tags/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 2.5h5.2L14 8.8 8.8 14 2.5 7.7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="5.6" cy="5.6" r="1.1" fill="currentColor"/></svg>
+        <span>标签</span>
+      </a>
+      <a class="sidebar-tools__link" href="/hexowiki/archives/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="3" width="11" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 6.5h11M5.5 3v3.5" stroke="currentColor" stroke-width="1.2"/></svg>
+        <span>归档</span>
+      </a>
+    </div>
+
+    <p class="wiki-sidebar__license">内容采用 CC BY-SA 4.0 许可。</p>
+  </div>
+</aside>
+
+    <div class="wiki-sidebar-overlay" data-sidebar-overlay hidden></div>
+    <main class="wiki-main" id="wiki-main" tabindex="-1">
+      
+<article class="article" data-page-key="_posts/collections/1.docs/计算机体系结构/互联与 RDMA/2026-11-25-rdma-wqe-doorbell-memory-ordering/index" data-page-title="RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序">
+  
+<nav class="breadcrumb" aria-label="首页">
+  <ol class="breadcrumb__list">
+    
+    <li class="breadcrumb__item">
+      
+      <a class="breadcrumb__link" href="/hexowiki/">首页</a>
+      
+    </li>
+    
+    <li class="breadcrumb__item is-current">
+      
+      <span class="breadcrumb__current" aria-current="page">RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序</span>
+      
+    </li>
+    
+  </ol>
+</nav>
+
+  
+<nav class="article__tabs" aria-label="条目">
+  <div class="tabs__group">
+    <span class="tabs__item is-active" aria-current="page">条目</span>
+    <span class="tabs__item is-disabled" aria-disabled="true" title="演示站点未启用讨论页">讨论</span>
+  </div>
+  <div class="tabs__group tabs__group--actions">
+    <span class="tabs__item is-active" aria-current="page">阅读</span>
+    
+    <span class="tabs__item is-disabled" aria-disabled="true" title="未配置编辑链接">编辑</span>
+    
+    
+    <a class="tabs__item" href="#page-footer">查看历史</a>
+    
+  </div>
+</nav>
+
+
+  <header class="article__header">
+    <h1 class="article__title">RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序</h1>
+    <div class="site-sub">来自 HexWiki，自由的知识库</div>
+    
+    <div class="hatnote">本条目介绍 RDMA 的 WQE 与 Doorbell：从 mlx5/rdma-core 下钻 x86 内存类型与内存序 的相关内容</div>
+    
+    
+    <div class="article__meta">
+      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      
+    </div>
+    <div class="link-stats" aria-label="链接统计">
+      <a class="link-stats__item" href="#backlinks">链入 <strong>0</strong></a>
+      <a class="link-stats__item" href="#outlinks">链出 <strong>0</strong></a>
+      <a class="link-stats__item" href="#broken-links">断链 <strong>0</strong></a>
+    </div>
+  </header>
+
+  
+
+
+  
+
+<details class="toc-box" id="wiki-toc" open>
+  <summary class="toc-box__head">目录</summary>
+  <div class="toc-box__body">
+    <ul class="toc-box__list">
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#原文">原文</a>
+      </li>
+      
+    </ul>
+  </div>
+</details>
+
+
+
+  <div class="article__content" id="article-content">
+    <blockquote>
+<p><strong>【标注】</strong></p>
+<ul>
+<li><strong>Tags</strong>: #rdma #内存序 #cache #mlx5</li>
+<li><strong>主题路径</strong>: 计算机体系结构&#x2F;互联与 RDMA</li>
+<li><strong>摘要</strong>: 从 mlx5&#x2F;rdma-core 用户态驱动的 WQE 写入+doorbell 流程逐层下钻：x86 的 WB&#x2F;WC&#x2F;UC 内存类型、内存屏障、LFB&#x2F;RFO、BlueFlame 多 TLP 重组，并对比 ARM 弱序架构与非一致 DMA 场景。</li>
+<li>关联：《TQ x Mooncake RDMA 内存注册优化》是其工程应用；RDMA 基础概念入门见 RDMA学习总结。</li>
+</ul>
+</blockquote>
+<blockquote>
+<p><strong>来源</strong>: <a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162">https://zhuanlan.zhihu.com/p/2061100810134623162</a></p>
+</blockquote>
+<p>本文主要是记录一下从事RDMA来对于集中内存机制的一个总结，希望能给其他遇到相关问题的同学提供一个科普。本文以 RDMA 用户态驱动(以 mlx5 &#x2F; rdma-core 为例)的 WQE 写入 + doorbell 流程出发, 逐层下钻到 x86 内存类型(WB&#x2F;WC&#x2F;UC)、内存屏障、cache 一致性、Line Fill Buffer(LFB)、 RFO、以及 BlueFlame 的多 TLP 重组机制。并对比 ARM 弱序架构与非一致 DMA 场景。<br> 结论若无特别说明,均基于 <strong>x86</strong> 架构。<br>目录</p>
+<ul>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#1-wqe-%E5%86%99%E5%85%A5%E4%B8%8E-doorbell-%E7%9A%84%E6%8E%92%E5%BA%8F%E9%9C%80%E6%B1%82">WQE 写入与 doorbell 的排序需求</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#2-%E4%B8%A4%E7%A7%8D%E9%80%9A%E7%9F%A5%E8%AE%BE%E5%A4%87%E6%A8%A1%E5%9E%8B%E5%90%84%E5%8F%AA%E9%9C%80%E4%B8%80%E6%AC%A1-barrier">两种”通知设备”模型:各只需一次 barrier</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#3-wb--wc--uc-%E4%B8%89%E7%A7%8D%E5%86%85%E5%AD%98%E7%B1%BB%E5%9E%8B">WB &#x2F; WC &#x2F; UC 三种内存类型</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#4-%E5%A6%82%E4%BD%95%E6%9F%A5%E7%9C%8B%E5%86%85%E5%AD%98%E6%98%A0%E5%B0%84%E7%B1%BB%E5%9E%8B">如何查看内存映射类型</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#5-wb-%E5%86%99%E5%85%A5-l1d-%E7%9A%84%E7%9C%9F%E5%AE%9E%E6%9C%BA%E5%88%B6rfo">WB 写入 L1D 的真实机制:RFO</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#6-wc-%E4%B8%8E-lfbline-fill-buffer">WC 与 LFB(Line Fill Buffer)</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#7-bluefame-wc-%E7%9B%B4%E6%8E%A8-wqe-%E4%B8%8E%E5%A4%9A-tlp-%E9%87%8D%E7%BB%84">BlueFlame:WC 直推 WQE 与多 TLP 重组</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#8-pcie-tlpmps-%E4%B8%8E-write-coalescing">PCIe TLP、MPS 与 write-coalescing</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#9-%E8%AE%BE%E5%A4%87%E4%BE%A7%E5%AE%8C%E6%95%B4%E6%80%A7%E5%88%A4%E6%96%AD%E4%B9%B1%E5%BA%8F%E5%88%B0%E8%BE%BE%E6%80%8E%E4%B9%88%E5%8A%9E">设备侧完整性判断:乱序到达怎么办</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#10-%E4%B8%80%E8%87%B4%E6%80%A7-dma-vs-%E9%9D%9E%E4%B8%80%E8%87%B4-dma">一致性 DMA vs 非一致 DMA</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#11-arm-%E5%BC%B1%E5%BA%8F%E6%9E%B6%E6%9E%84%E4%B8%8A%E7%9A%84%E5%B7%AE%E5%BC%82">ARM 弱序架构上的差异</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#12-lfb-%E8%B5%84%E6%BA%90%E7%AB%9E%E4%BA%89">LFB 资源竞争</a></li>
+<li><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162#13-%E6%A0%B8%E5%BF%83%E7%BB%93%E8%AE%BA%E9%80%9F%E6%9F%A5">核心结论速查</a></li>
+</ul>
+<ol>
+<li>WQE 写入与 doorbell 的排序需求<br>RDMA 用户态发送路径的基本约束:</li>
+</ol>
+<ul>
+<li>WQE(Work Queue Element)先写进 Send Queue,再敲 doorbell 通知 HW。</li>
+<li>doorbell 可能先于 WQE 被 HW 观察到,所以 doorbell <strong>之前</strong>需要内存屏障, 确保 WQE 对设备可见后才让设备去取。</li>
+<li>WQE 内部约定:控制段(含 opcode &#x2F; owner &#x2F; size 等标志)通常放在首部。<strong>常见误区</strong>:以为需要两次 barrier—— <code>写 body → barrier → 写 flags → barrier → doorbell</code>。</li>
+</ul>
+<p>实际只需要<strong>一次</strong>。原因见下一节。</p>
+<p>伪代码:一条描述符的写入 + doorbell<br>void post_desc(void)<br>{<br>    void *dma_addr &#x3D; xxx;          &#x2F;&#x2F; 描述符在 host 内存(WB)里的地址,设备 DMA 会来读<br>    u64 __iomem *db_addr &#x3D; xxx;    &#x2F;&#x2F; doorbell 寄存器,设备 MMIO(UC&#x2F;强序)<br>    u64 db &#x3D; xxx;                  &#x2F;&#x2F; doorbell 值(通常含 producer index)<br>    u64 desc_content &#x3D; xxx;        &#x2F;&#x2F; 描述符正文(offset 8:载荷&#x2F;地址&#x2F;长度等)<br>    u64 desc_flag &#x3D; xxx;           &#x2F;&#x2F; 控制字(offset 0:owner&#x2F;valid&#x2F;opcode,写它 &#x3D; 描述符生效)</p>
+<pre><code>/* 步骤1:先写正文。此时 flag 还没写,设备就算来扫也认为这条无效,不会误取。 */
+WRITE_ONCE(*(dma_addr + 8), desc_content);
+
+/* 步骤2:唯一的 barrier。保证正文先于 flag 对设备可见。
+ * dma_wmb() 只排 CPU 侧写顺序,不通知设备、不刷 DRAM——
+ * coherent DMA 靠 snoop,数据待 cache 里设备也读得到。 */
+dma_wmb();
+
+/* 步骤3:写 flag。这一个写入本身就是&amp;#34;描述符已就绪&amp;#34;的信号(owner-bit 模型)。
+ * 它后面不需要第二个 barrier——后面没别的正文要排在它前面。 */
+WRITE_ONCE(*dma_addr, desc_flag);
+
+/* 步骤4:敲 doorbell,踢设备去取。写 UC 寄存器,严格保序、立即发出。
+ * writeq 内部对 x86 是普通 store(UC 天然有序);对弱序架构会带屏障。
+ * 注意:doorbell 是&amp;#34;提示&amp;#34;,正确性锚在上面的 flag/描述符本身。 */
+writeq(db, db_addr);
+</code></pre>
+<p>}<br>要点:barrier <strong>只有一次</strong>(<code>dma_wmb</code>),夹在正文与 flag 之间。 <code>WRITE_ONCE</code> 防编译器把两次写重排&#x2F;合并;doorbell 走 UC 保证独立有序发出。</p>
+<p>实例:一个常见的 dma_wmb 摆放陷阱(混合模型下的排序 bug)<br>下面是一段<strong>简化示例</strong>(非任何真实驱动),演示一个很容易踩的坑: 描述符内部先写 <code>addr</code> 再写 <code>flag(OWN)</code>,两者之间<strong>没有屏障</strong>, 唯一的 <code>dma_wmb()</code> 摆在 <code>flag</code> 写完之后、doorbell 之前。</p>
+<p>&#x2F;* 描述符:addr + flag,flag 的最高位是 OWN(1&#x3D;软件已填好,归 HW) <em>&#x2F;<br>struct tx_desc {<br>    __le64 addr;   &#x2F;</em> 数据缓冲区 DMA 地址 <em>&#x2F;<br>    __le32 flag;   &#x2F;</em> OWN 位 | 长度等 *&#x2F;<br>};</p>
+<p>static void ring_doorbell(struct tx_ring <em>ring)<br>{<br>    writel(ring-&gt;pidx, ring-&gt;db_reg);   &#x2F;</em> doorbell:MMIO 写 producer index *&#x2F;<br>}</p>
+<p>static int fill_desc(struct tx_ring *ring, dma_addr_t dma, u32 len)<br>{<br>    struct tx_desc *desc &#x3D; &amp;ring-&gt;desc[ring-&gt;pidx];</p>
+<pre><code>desc-&gt;addr = cpu_to_le64(dma);                 /* 写 addr */
+desc-&gt;flag = cpu_to_le32(DESC_FLAG_OWN | len); /* 写 flag(含 OWN)—— 与上一行之间无屏障 */
+
+ring-&gt;pidx = (ring-&gt;pidx + 1) &amp; (ring-&gt;size - 1);
+return 0;
+</code></pre>
+<p>}</p>
+<p>static int xmit_one(struct tx_ring *ring, dma_addr_t dma, u32 len)<br>{<br>    if (ring_space(ring) &lt; 1)<br>        return -EBUSY;</p>
+<pre><code>fill_desc(ring, dma, len);
+
+dma_wmb();            /* 唯一的屏障:摆在 flag 之后、doorbell 之前 */
+
+ring_doorbell(ring);  /* 敲 doorbell */
+return 0;
+</code></pre>
+<p>}</p>
+<p>dma_wmb 想做什么<br>它想保证 <code>fill_desc</code> 写的整条描述符(<code>addr</code> + <code>flag</code>,host WB 内存的 desc ring)在 敲 doorbell 之前对设备可见——设备被 doorbell 踢后 DMA 回读 desc,应读到完整新内容, 而不是 <code>OWN</code> 已置位但 <code>addr</code> 还是上一圈旧值。dma_wmb 只排 CPU 侧写序、不刷 cache, coherent DMA 靠 snoop 拿 cache 里最新值。</p>
+<p><strong>如果设备是纯 doorbell 模型</strong>(doorbell 前绝不看 desc),这个摆法就对了: 整条 desc 是原子单元,内部 addr&#x2F;flag 顺序设备看不到,<code>dma_wmb</code> 排 <code>desc &lt; doorbell</code> 足够(模型 B)。</p>
+<p>但混合模型下,这里有 bug<br>现实里<strong>大部分厂家的 HW 是混合模型</strong>:doorbell 只起通知&#x2F;加速作用,HW 本身也在 <strong>主动预取</strong>——不等 doorbell 就扫描 desc ring,靠 <code>OWN</code> 位判断哪条已就绪。 既然 HW 不等 doorbell 就看 desc,本文模型 A 的约束就生效了: <strong><code>addr</code> 必须先于 <code>OWN</code> 对设备可见</strong>——而这个 <code>data &lt; owner</code> 屏障在上面缺失。</p>
+<p>后果:</p>
+<ul>
+<li><strong>x86</strong>:TSO 白送 store 顺序(store 不越 store),<code>addr</code> 天然先于 <code>OWN</code>,侥幸不炸。</li>
+<li><strong>弱序架构(ARM 等)</strong>:两个 store 可乱序对设备可见。HW 预取时可能看到 <code>OWN=1</code> 却读到上一圈的旧 <code>addr</code> → DMA 到错误物理地址 → 发错数据 &#x2F; DMA 错误。 xmit 里那个 <code>dma_wmb</code> <strong>补不了</strong>这个洞——它排的是”整 desc &lt; doorbell”, 而 HW 预取根本不等 doorbell,窟窿漏在 <code>addr</code> 与 <code>OWN</code> 之间。这类 bug 在 x86 上测不出来、一上 ARM 平台就偶发 DMA 错误,是排查内存序问题的典型坑。</li>
+</ul>
+<p>修法<br>在 <code>addr</code> 与 <code>flag</code> 之间补一个 <code>dma_wmb</code>(模型 A 要求的那个屏障):</p>
+<p>desc-&gt;addr &#x3D; cpu_to_le64(dma);<br>dma_wmb();                                       &#x2F;* addr 必须先于 OWN 可见(修复点) <em>&#x2F;<br>desc-&gt;flag &#x3D; cpu_to_le32(DESC_FLAG_OWN | len);<br>补上后,xmit 里原来那个 <code>dma_wmb</code> 可保留(排 doorbell,无害)也可去掉—— 混合模型下正确性已由这个 “OWN 置位前 addr 已可见” 的屏障保证,doorbell 只是加速通知。 稳妥起见建议*<em>保留</em></em> xmit 的 <code>dma_wmb</code>。</p>
+<p>顺带:doorbell 那侧没问题<br><code>writel</code> 在弱序架构内部含前置 barrier,x86 上 doorbell 走 UC 天然有序, <code>dma_wmb + writel</code> 是标准惯用,足够。问题只出在 desc 内部 addr↔OWN 缺屏障那一处。</p>
+<ol start="2">
+<li>两种”通知设备”模型:各只需一次 barrier</li>
+</ol>
+<p>模型 A —— 轮询 &#x2F; ownership-bit(HW 主动扫 WQE,无 doorbell)<br>HW 异步读 WQE,靠 valid&#x2F;owner 位判有效:</p>
+<p>写 WQE body<br>barrier          ← 唯一的 barrier<br>写 flag&#x2F;owner 字   ← 这个写入本身 &#x3D; 信号<br>owner 字自己就是信号。它后面不需要第二个 barrier——后面没别的东西要排序。</p>
+<p>模型 B —— doorbell(HW 只在 doorbell 响后才取 WQE)<br>写整个 WQE(body + 控制段,内部任意顺序)<br>barrier          ← 唯一的 barrier<br>敲 doorbell       ← doorbell 就是信号<br>doorbell 前 HW 根本不看 WQE。所以 <strong>WQE 内部各字段的写入顺序无所谓</strong>—— CPU 可任意乱序,没人在看。barrier + doorbell &#x3D; 单一 release 点。</p>
+<p>为什么想象中的第二个 barrier 会塌缩<br>排序是一条单调链:<code>data seg &lt; control/owner &lt; dbrec/doorbell</code>。 只在”HW 能独立观测链条两端”的地方才需要 barrier。</p>
+<ul>
+<li>模型 A:HW 靠 owner 独立观测 → 需要 <code>data &lt; owner</code> 一个 barrier; <code>owner &lt; doorbell</code> 不需要(doorbell 只是提示,正确性来自 owner)。</li>
+<li>模型 B:HW 只在 doorbell 后才认 WQE → 整条 WQE 是一个原子单元, 内部 <code>data &lt; control</code> 顺序 HW 看不到 → 那个 barrier 免了。<strong>mlx5 SQ 走模型 B</strong>,所以只见一次 barrier。</li>
+</ul>
+<p>mlx5 实际的两个 barrier<br>udma_to_device_barrier();          &#x2F;&#x2F; (1) 所有 WQE 写入 先于 doorbell-record 写入(host mem)<br>qp-&gt;db[MLX5_SND_DBR] &#x3D; producer_idx;  &#x2F;&#x2F; host mem 里的 doorbell record<br>mmio_wc_start();                   &#x2F;&#x2F; (2) 排序 dbrec+WQE 相对 MMIO doorbell,并 flush WC<br>mmio_write64_be(bf_reg, …);      &#x2F;&#x2F; 敲 doorbell 到 UAR(设备 MMIO)<br>mmio_flush_writes();</p>
+<ul>
+<li>barrier (1):排序<strong>整个 WQE</strong> vs doorbell-record 写。<strong>不是</strong> body vs flags。</li>
+<li>barrier (2):处理 <strong>MMIO &#x2F; write-combining</strong> 的 doorbell 写(设备内存,规则与 host DRAM 不同)。即两个 barrier 是 <strong>WQE-vs-doorbell</strong> 和 <strong>host-vs-MMIO</strong>,从来不是 WQE 内部的 body-vs-flag。</li>
+</ul>
+<ol start="3">
+<li>WB &#x2F; WC &#x2F; UC 三种内存类型<br>三者本质是 <strong>CPU 对某段地址在「缓存 + 合并 + 保序」三个维度上的策略</strong>。</li>
+</ol>
+<p>维度WB Write-BackWC Write-CombiningUC Uncacheable进 cache是(读写都缓存)否(不分配 cacheline)否写合并cacheline 粒度回写同 64B 区合并,LFB 间乱序不合并,一写一事务store 保序强(x86 TSO,store 不越 store)弱,可乱序&#x2F;延迟,需 SFENCE强,严格串行读行为缓存,快不缓存,可投机预读不缓存,non-posted 阻塞,不投机写投递走 cacheposted,攒着,要 fence 才挤出去posted 到 PCIe,但 CPU 侧不进 WC buffer,立即按序发典型用途普通 RAM、SQ ring、数据 bufferBlueFlame、批量 MMIO 推数据doorbell、控制寄存器<br>关键澄清</p>
+<ul>
+<li><p><strong>UC 不是 WC 简化版,关系相反</strong>:WC 是为吞吐打开合并+乱序的放松版, UC 是关掉合并、乱序、缓存的最严格版。</p>
+</li>
+<li><p><strong>doorbell 必须 UC(或强序)</strong>:若映射成 WC,两次连续 doorbell 可能被合并成一次 → 丢一次 kick;或顺序乱 → 生产者 index 语义错。UC 保证每次 doorbell 独立、有序、立刻发。</p>
+</li>
+<li><p><strong>ARM 对应关系</strong>:WB ≈ Normal Cacheable WB;WC ≈ Normal Non-cacheable &#x2F; Device-GRE; UC(严格)≈ Device-nGnRnE。Device 类型三字母 &#x3D; <strong>G</strong>athering &#x2F; <strong>R</strong>eordering &#x2F; <strong>E</strong>arly-ack。<br>barrier 的真正作用</p>
+</li>
+<li><p>barrier 是 <strong>CPU 内部的排序指令</strong>,不通知任何设备(<strong>doorbell 才通知设备</strong>)。</p>
+</li>
+<li><p>它只保证顺序 &#x2F; 可见性,<strong>不刷 DRAM</strong>。coherent DMA 会 snoop cache, 数据待 L1&#x2F;L2 里设备也读得到。</p>
+</li>
+<li><p>x86 上对 WB 而言,<code>udma_to_device_barrier</code> 基本就是个编译器 barrier(TSO 已排好序)。 真正的硬件 <code>sfence</code> 只在 WC(BlueFlame)路径出现。</p>
+</li>
+</ul>
+<ol start="4">
+<li>如何查看内存映射类型<br>x86 上内存类型由 <strong>MTRR + PAT</strong> 决定:</li>
+</ol>
+<h1 id="1-PAT-已登记的范围-最有用-设备-BAR-的-WC-UC-基本都在这"><a href="#1-PAT-已登记的范围-最有用-设备-BAR-的-WC-UC-基本都在这" class="headerlink" title="1. PAT 已登记的范围(最有用,设备 BAR 的 WC&#x2F;UC 基本都在这)"></a>1. PAT 已登记的范围(最有用,设备 BAR 的 WC&#x2F;UC 基本都在这)</h1><p>sudo mount -t debugfs none &#x2F;sys&#x2F;kernel&#x2F;debug 2&gt;&#x2F;dev&#x2F;null<br>sudo cat &#x2F;sys&#x2F;kernel&#x2F;debug&#x2F;x86&#x2F;pat_memtype_list</p>
+<h1 id="write-back-0x…-0x…"><a href="#write-back-0x…-0x…" class="headerlink" title="write-back @ 0x…-0x…"></a>write-back @ 0x…-0x…</h1><h1 id="uncached-minus-0x…-0x…"><a href="#uncached-minus-0x…-0x…" class="headerlink" title="uncached-minus @ 0x…-0x…"></a>uncached-minus @ 0x…-0x…</h1><h1 id="write-combining-0x…-0x…"><a href="#write-combining-0x…-0x…" class="headerlink" title="write-combining @ 0x…-0x…"></a>write-combining @ 0x…-0x…</h1><h1 id="2-MTRR"><a href="#2-MTRR" class="headerlink" title="2. MTRR"></a>2. MTRR</h1><p>cat &#x2F;proc&#x2F;mtrr</p>
+<h1 id="3-PCI-BAR-属性-prefetchable-的-BAR-才可能被映射成-WC"><a href="#3-PCI-BAR-属性-prefetchable-的-BAR-才可能被映射成-WC" class="headerlink" title="3. PCI BAR 属性(prefetchable 的 BAR 才可能被映射成 WC)"></a>3. PCI BAR 属性(prefetchable 的 BAR 才可能被映射成 WC)</h1><p>lspci -vvs <BDF>          # 看 Region: Memory at … (prefetchable &#x2F; non-prefetchable)<br>ls &#x2F;sys&#x2F;bus&#x2F;pci&#x2F;devices&#x2F;<BDF>&#x2F;</p>
+<h1 id="resource0-→-默认-UC-映射"><a href="#resource0-→-默认-UC-映射" class="headerlink" title="resource0      → 默认 UC 映射"></a>resource0      → 默认 UC 映射</h1><h1 id="resource0-wc-→-内核给-prefetchable-BAR-额外导出的-WC-映射入口"><a href="#resource0-wc-→-内核给-prefetchable-BAR-额外导出的-WC-映射入口" class="headerlink" title="resource0_wc   → 内核给 prefetchable BAR 额外导出的 WC 映射入口"></a>resource0_wc   → 内核给 prefetchable BAR 额外导出的 WC 映射入口</h1><h1 id="4-某进程某段-VA-的属性"><a href="#4-某进程某段-VA-的属性" class="headerlink" title="4. 某进程某段 VA 的属性"></a>4. 某进程某段 VA 的属性</h1><p>cat &#x2F;proc&#x2F;<pid>&#x2F;smaps      # 找目标区间,看 VmFlags 里有无 wc<br>RDMA 场景:</p>
+<ul>
+<li><strong>SQ ring &#x2F; dbrec</strong>:普通 <code>posix_memalign</code> 分的匿名内存 → <strong>WB</strong>。</li>
+<li><strong>UAR &#x2F; BlueFlame</strong>:libmlx5 mmap 设备文件,内核驱动用 <code>pgprot_writecombine()</code>(BF) 或 <code>pgprot_noncached()</code>(doorbell)定 pgprot,先试 WC 失败退 UC。</li>
+</ul>
+<ol start="5">
+<li>WB 写入 L1D 的真实机制:RFO<br><strong>L1D &#x3D; L1 数据 cache</strong>(与 L1I 指令 cache 分开)。</li>
+</ol>
+<p>WB cache line 的结构<br>一条 WB line 只有:<strong>1 个 valid 位(整行)+ 1 个 dirty 位(整行)+ tag + MESI 态(M&#x2F;E&#x2F;S&#x2F;I)+ 64B 数据</strong>。 <strong>整行要么全 valid,要么 invalid,没有”部分有效”</strong>,也没有 per-8B 的 valid 位。 (per-byte 的 mask 是 WC 的 LFB 才有,不是 WB。)</p>
+<p>地址拆解(以 32KB &#x2F; 8-way &#x2F; 64B line → 64 组为例)<br>PA &#x3D; 0x12340<br>  offset &#x3D; PA[5:0]   &#x3D; 0        (64B 行内偏移)<br>  set    &#x3D; PA[11:6]  &#x3D; 13 (0xD) (选第 13 组)<br>  tag    &#x3D; PA[12+]   &#x3D; 0x12     (存进行里认身份)</p>
+<p>L1D 查询查什么</p>
+<ol>
+<li>TLB 把 VA→PA(L1D 是 VIPT:index 用 VA 低位,tag 用 PA;页内低 12 位 VA&#x3D;&#x3D;PA,不冲突)</li>
+<li>用 set index 选中对应组</li>
+<li>组内 N 个 way 并行比对:valid &#x3D;&#x3D; 1 ? 且 tag 匹配 ?</li>
+<li>命中还要看 MESI:写操作需 M&#x2F;E 可写;S 需升级(RFO&#x2F;Invalidate);无匹配 &#x3D; miss</li>
+</ol>
+<p>RFO(Read For Ownership)—— 以写一个 64B WQE 为例<br>前提:WQE 对齐写到 WB 的 SQ ring 地址 A,slot 里是上一圈旧 WQE(或全 0,内存永远有某个值,不存在”空”)。</p>
+<p>store#1 (写 offset 0 的 8B) → 查 L1D → miss → 触发 RFO:<br>  ① 分配一个 LFB 跟踪这次未完成请求<br>  ② 发 RFO:目标整 64B,要 Exclusive 独占<br>  ③ snoop 其他核:有 M 态则回写&#x2F;转发并作废,S&#x2F;E 作废 → 本核独占<br>  ④ L2&#x2F;L3&#x2F;DRAM 返回当前 64B(旧 WQE 或全 0)进 LFB<br>  ⑤ 装入该组一个空 way(冷 cache 有空位,不驱逐):valid&#x3D;1, tag, 态 E, data&#x3D;旧 64B<br>  ⑥ store buffer 里等着的 8B 合并覆盖 offset 0~7 → 态 E→M(脏)</p>
+<p>store#2 ~ #8 (写 offset 8&#x2F;16&#x2F;…&#x2F;56):<br>  同组同 tag 查询 → 命中 M 态可写 → 就地写,无 RFO<br>  逐步填满 → 完整新 WQE,行仍 M(脏)<br><strong>RFO 只在第一个 miss 的 store 发生一次,后续 7 个全命中。</strong></p>
+<p>为什么写 8B 也要取回整 64B<br>一致性 &#x2F; 有效性按<strong>行粒度</strong>:要一条独占可写的行,必须整 64B 都在。 首个 store 只改 8B,其余 56B 得先有内容(旧值占位)。 WC &#x2F; 非临时写(movnt)正是为省这次 RFO 才不缓存、直接合并推出。</p>
+<p>组相连(set-associative),不是全相连<br>地址的 index 位<strong>算死落哪组</strong>;组内若有空 way(invalid)直接填,不驱逐; 全满则按 LRU&#x2F;PLRU 选 victim 驱逐(脏则写回 L2)再用。</p>
+<p>驱逐&#x2F;回写时<br>整条脏行(全 64B)写回 L2 → 清该行 valid 位(标 Invalid)。 SRAM 里数据物理残留但逻辑失效,下次 tag 不匹配即 miss 重取。 <strong>回写在驱逐时发生(替换 &#x2F; 一致性 &#x2F; clflush),不由”cacheline 写满”触发</strong>—— 行永远是 64B,没有”填满”概念。(“攒满才刷”是 WC&#x2F;LFB 的行为,不是 WB。)</p>
+<p>设备读 WQE —— 印证”不刷 DRAM”<br>WQE 现在只在 L1D(M 态,脏),DRAM 还是旧的。coherent DMA 的读是一致性请求 → snoop CPU cache → 发现 L1D 脏行 → 从 L1D 取&#x2F;转发给设备。<strong>DRAM 全程没参与。</strong></p>
+<ol start="6">
+<li>WC 与 LFB(Line Fill Buffer)</li>
+</ol>
+<p>LFB 是什么<br><strong>LFB(Line Fill Buffer)是共享资源,Intel 上约 10-12 个&#x2F;核</strong>,身兼两职:</p>
+<ul>
+<li><p><strong>本职</strong>:服务 cache miss——load&#x2F;store 未命中时分配 LFB 去取那条 cacheline。</p>
+</li>
+<li><p><strong>兼职</strong>:WC 合并缓冲——WC 内存不进 cache,写就攒进 LFB。关键性质:</p>
+</li>
+<li><p>每个 LFB &#x3D; <strong>64B</strong>(一条 cacheline)。这就是 64B 粒度的来源。</p>
+</li>
+<li><p><strong>字节掩码(byte-enable)</strong>:同一 64B 区的多次写按字节合并,记录哪些字节写过。</p>
+</li>
+<li><p><strong>多个 LFB 之间的驱逐顺序不保证</strong>——WC 只保证单个 64B 区内按地址合并,跨 buffer 可乱序。</p>
+</li>
+<li><p><strong>驱逐触发</strong>:写满 64B &#x2F; <code>SFENCE</code>·<code>MFENCE</code>·serializing 指令 &#x2F; 读 WC·UC 区 &#x2F; locked 指令 &#x2F; 中断 &#x2F; LFB 不够用(提前逐出)&#x2F; 硬件机会性逐出。<strong>没有定时器。</strong><br>WC 写 3 个 8B 后未写满会怎样</p>
+</li>
+<li><p>flush 前没写第 4 个 → 只把 masked 的 24B 发出去,LFB 释放、mask 清 0。</p>
+</li>
+<li><p>flush 前写了第 4 个 → mask 补满 → 合并成整块发。</p>
+</li>
+<li><p>flush 后再写同地址 &#x3D; 分配全新 LFB,从空(mask&#x3D;0)开始,不”续”上一条。<br>UC 去哪<br>UC store 不进 cache、不做 write-combining、不合并: <code>store buffer → 直接作为一笔独立总线事务发出</code>,按程序序,一写一事务,严格保序。 发事务时可能短暂占个 buffer 做总线接口,但<strong>没有合并语义</strong>。 UC 读是 non-posted(阻塞,等设备返回),所以读控制寄存器慢。</p>
+</li>
+</ul>
+<ol start="7">
+<li>BlueFame:WC 直推 WQE 与多 TLP 重组</li>
+</ol>
+<p>两条投递路径</p>
+<ul>
+<li><strong>普通 doorbell(DB)</strong>:WQE 写进 host DRAM 的 SQ ring → 敲 8B doorbell → 设备 DMA 回读 WQE。有一次 PCIe 读往返延迟。</li>
+<li><strong>BlueFlame(BF)</strong>:CPU 把整条 WQE 用 <strong>WC MMIO 写直接推进设备 BAR 的 BF 寄存器</strong>。 WQE 本身就是 doorbell,省掉 DMA 回读。WC 刷向<strong>设备 MMIO</strong>,不经过 DRAM&#x2F;cache。<br>mlx5 关键代码<br>&#x2F;&#x2F; post_send_db 分支之前无条件执行:<br>udma_to_device_barrier();<br>qp-&gt;db[MLX5_SND_DBR] &#x3D; htobe32(qp-&gt;sq.cur_post &amp; 0xffff);   &#x2F;&#x2F; producer index 写进 dbrec</li>
+</ul>
+<p>&#x2F;&#x2F; 两条路径:<br>if (… size &lt;&#x3D; bf-&gt;buf_size &#x2F; 16)<br>    mlx5_bf_copy(bf-&gt;reg + bf-&gt;offset, ctrl, align(size*16, 64), qp);  &#x2F;&#x2F; BF:整条 WQE WC 推<br>else<br>    mmio_write64_be(bf-&gt;reg + bf-&gt;offset, *(__be64 *)ctrl);            &#x2F;&#x2F; DB:只推 8 字节 doorbell</p>
+<p>mmio_flush_writes();     &#x2F;&#x2F; sfence:把本条 WQE 的 WC buffer 全挤出<br>bf-&gt;offset ^&#x3D; bf-&gt;buf_size;   &#x2F;&#x2F; 乒乓两个 BF buffer,防相邻 doorbell WC 合并</p>
+<p>mlx5 的 doorbell 8 字节其实带 size<br>控制段头 8 字节布局:</p>
+<p>struct mlx5_wqe_ctrl_seg {<br>    __be32 opmod_idx_opcode;   &#x2F;&#x2F; byte 0-3: opmod(8) | wqe_index(16) | opcode(8)<br>    __be32 qpn_ds;             &#x2F;&#x2F; byte 4-7: qpn(24) | ds(8)   ← ds &#x3D; 描述符大小(16B 为单位)<br>    …<br>};<br><code>mmio_write64_be(..., *(__be64*)ctrl)</code> 写的正是这 8 字节 &#x3D; <code>{opcode, wqe_index, qpn, ds}</code>。 所以 <strong>DB 路径的 doorbell 就带着 size(ds)和 index</strong>。</p>
+<p>BF 路径的正确性锚点是 ring,不是 push</p>
+<ul>
+<li><code>mlx5_bf_copy</code> 的 <code>src</code> 就是 <strong>ring 里的 WQE</strong>(到 <code>qp-&gt;sq.qend</code> 回绕 <code>sq_start</code>)。 即 WQE 完整躺在 host ring 里,BF 只是推一份副本省 DMA。</li>
+<li><code>qp-&gt;db[MLX5_SND_DBR] = cur_post</code> 在<strong>两条路径都执行</strong>,producer index 独立、有序。</li>
+<li>因此 <strong>BF push 拼没拼齐不是正确性依赖</strong>:撕裂 &#x2F; 乱序 → HW 凭 producer index DMA 回读 ring 那份权威副本。push 成了就快,没成就回退,都对。<br>驱动实际防的乱序<br>代码注释防的<strong>不是 WQE 内部块乱序</strong>,而是<strong>跨 CPU 的 doorbell 之间乱序</strong>: CPU A 的 doorbell 卡在 WC buffer,CPU B 的先被 flush → HCA 先看到 2 再看到 1。 解法:<code>mmio_wc_spinlock</code> + flush 放锁内 + <code>bf-&gt;offset ^= buf_size</code>(buffer 乒乓)。</li>
+</ul>
+<ol start="8">
+<li>PCIe TLP、MPS 与 write-coalescing</li>
+</ol>
+<p>三个不同层次,别串成一条流水线<br>① store 指令  →  ② WC fill buffer(64B&#x2F;条)  →  ③ 根复合体 RC 打 PCIe TLP(≤MPS)<br>   CPU 核内         CPU uncore                     PCIe 链路</p>
+<ul>
+<li><p><strong>64B</strong> 是 ②层(WC fill buffer &#x3D; 1 cacheline)的粒度。</p>
+</li>
+<li><p><strong>MPS(Max Payload Size,128&#x2F;256&#x2F;512…)</strong> 是 ③层 PCIe 打包的<strong>上限</strong>,不是触发器。<br>常见误解:没有 256B 累加器</p>
+</li>
+<li><p>每个 64B WC buffer <strong>独立驱逐</strong>,CPU 不会等 4 个凑成 256B 再一起走。</p>
+</li>
+<li><p>MPS 不触发 TLP;TLP 由”RC 有数据要发”触发,MPS 只限单个 TLP 大小。</p>
+</li>
+<li><p>256B WQE &#x3D; 4 个 64B WC 驱逐 → RC → 常见 4 个 64B TLP, 或 RC 机会性合并成 ≤256B 的更大 TLP(平台相关,不保证)。<br>RC 何时把 4×64B 合并成 256B<br>机会性优化,需同时满足:</p>
+</li>
+<li><p>地址连续(offset 0&#x2F;64&#x2F;128&#x2F;192 首尾相接)。</p>
+</li>
+<li><p>背靠背到达(一条 sfence 一起驱逐,紧挨着涌到 RC)。</p>
+</li>
+<li><p>对齐且不跨 4KB 边界(PCIe 规则:一个 TLP payload 不能跨 4KB)。</p>
+</li>
+<li><p>MPS 协商 ≥ 256(取整条路径最小值)。</p>
+</li>
+<li><p>RC 实现支持 write-coalescing。<strong>全满足也只是”有机会”,软件不能依赖。合并只影响快慢,不影响对错。</strong></p>
+</li>
+</ul>
+<ol start="9">
+<li>设备侧完整性判断:乱序到达怎么办</li>
+</ol>
+<p>RC 靠地址,不靠身份<br>LFB 发给 RC 的每笔写带 <code>[物理地址 + 数据 + 字节掩码]</code>,<strong>没有”这是 WQE #N”标签</strong>。 RC 纯看地址是否首尾相接来决定合并。地址是从 LFB → RC → TLP → 设备<strong>每一层唯一的钥匙</strong>。 乱序也不怕:每笔自带绝对地址,任意层都能<strong>按地址归位</strong>重组。</p>
+<p>PCIe posted 保序<br>同一 requester、同一 TC、<strong>非 Relaxed-Ordering</strong> 的 posted write,不许越过另一个 posted write → 按发出顺序投递。所以严格序下 4 条 TLP <strong>不会乱序到达</strong>(前提:不开 RO)。 但 CPU 侧 LFB 驱逐顺序不保证,故设备仍需按地址重组以防万一。</p>
+<p>判”齐没齐”:coverage 位图,不是裸计数器</p>
+<ul>
+<li><p>裸计数器(数够 256 就算齐)<strong>不够</strong>:有间隙&#x2F;重复会误判(如 offset 64 收两次、offset 0 没来)。</p>
+</li>
+<li><p>通用 robust 做法 &#x3D; <strong>地址索引的 valid 位图(scoreboard)</strong>:每个 TLP 按地址点亮对应字节的 valid 位,<code>[0, size)</code> 全点亮才判齐。天然去重、天然查间隙。<br>mlx5 实际更简单<br>不赌 BF push 完美重组,而是靠三重保险:</p>
+</li>
+<li><p><strong>doorbell 8 字节带 ds</strong> → size。</p>
+</li>
+<li><p><strong>dbrec 的 producer index</strong> → 独立权威给 size。</p>
+</li>
+<li><p><strong>SQ ring 里有权威完整副本</strong> → 拼不齐就 DMA 回读。所以 header(控制段)晚到也只会让设备<strong>多等</strong>(没 size 不敢处理 &#x3D; 安全), 绝不会”看见字段就取半截”。BF gate 在”数够字节”,不在”看见字段”。</p>
+</li>
+</ul>
+<ol start="10">
+<li>一致性 DMA vs 非一致 DMA<br>核心:cache 夹在 CPU 和设备中间。CPU 写先落 cache,DRAM 可能还是旧的。</li>
+</ol>
+<p>一致性 DMA(coherent)<br>设备挂在一致性总线上,读内存时 snoop CPU cache:</p>
+<ul>
+<li>设备读 → 最新值在 cache 也自动拿到。</li>
+<li>设备写 → 自动作废 CPU 对应 cache 行。硬件全包,<strong>软件不用刷 cache,只需 barrier 管顺序</strong>。x86 PCIe、服务器级 ARM(Neoverse + CMN &#x2F; CXL)都是这类。</li>
+</ul>
+<p>非一致 DMA(non-coherent)<br>设备绕过 cache 直接读写 DRAM,cache 与 DRAM 可能不一致,软件必须手动对账:</p>
+<p>方向场景手动操作to-device(CPU 写,设备读)WQE、TX 数据先 clean&#x2F;写回(DC CVAC)把 cache 抄进 DRAMfrom-device(设备写,CPU 读)CQE、RX 数据先 invalidate(DC CIVAC)让 CPU 重取 DRAM低端嵌入式 ARM SoC 某些 master 属于此类。</p>
+<p>两条正交的轴</p>
+<ul>
+<li><strong>coherency(一致性)</strong> → 管数据值同步,决定要不要刷 cache。</li>
+<li><strong>barrier(内存屏障)</strong> → 管顺序 &#x2F; 可见时机,决定 store 谁先谁后。<strong>只有 non-coherent 才有”真刷 DRAM”这一步,而且是 <code>DC</code> cache 指令干的,不是 barrier 干的。</strong></li>
+</ul>
+<ol start="11">
+<li>ARM 弱序架构上的差异<br>核心:<strong>x86 靠 TSO 白送的顺序,ARM 全部要显式 barrier</strong>。排序点数量一样,但在 ARM 上每个都是真指令。</li>
+</ol>
+<p>内存类型对照<br>x86ARMWBNormal, Cacheable, Write-BackWCNormal Non-cacheable &#x2F; Device-GREUC(严格)Device-nGnRnEUC(宽松)Device-nGnRE<br>barrier 指令<br>指令作用DMB排序内存访问,不等完成。域:ISH&#x2F;OSH&#x2F;SY;方向:ST&#x2F;LDDSB更强,等访问真正完成才放行。敲设备前常用STLR&#x2F;LDARstore-release &#x2F; load-acquire,单向序,比全 DMB 便宜<br>流程对比<br>x86:                              ARM:<br>build WQE (WB)   &#x2F;&#x2F; TSO 自动排序     build WQE (Normal)<br>compiler_barrier                   dmb oshst   (真指令)<br>write dbrec                        write dbrec<br>sfence  &#x2F;&#x2F; 仅 WC BF                 dsb oshst &#x2F; dsb sy<br>write doorbell                     write doorbell (Device-nGnRnE)<br><code>owner-last</code> 在 ARM 需要 <code>dmb ishst</code> 或用 <code>STLR</code>(store-release)保证 body 先于 owner。</p>
+<p>非一致 DMA 上的完整发送流程(描述符若为 cacheable)<br>build_wqe_body(wqe);<br>asm volatile(&#34;dmb ishst&#34; ::: &#34;memory&#34;);   &#x2F;&#x2F; body 先于 owner(或 owner 用 STLR)<br>wqe-&gt;ctrl.owner &#x3D; OWN_HW;</p>
+<p>for (char <em>p &#x3D; (char</em>)wqe; p &lt; (char*)wqe + wqe_len; p +&#x3D; cache_line_size)<br>    asm volatile(&#34;dc cvac, %0&#34; :: &#34;r&#34;(p) : &#34;memory&#34;);   &#x2F;&#x2F; clean 到 PoC(DRAM)<br>asm volatile(&#34;dsb osh&#34; ::: &#34;memory&#34;);                   &#x2F;&#x2F; 等 clean 真完成</p>
+<p>*dbrec &#x3D; producer_index;<br>asm volatile(&#34;dc cvac, %0&#34; :: &#34;r&#34;(dbrec) : &#34;memory&#34;);<br>asm volatile(&#34;dsb osh&#34; ::: &#34;memory&#34;);</p>
+<p><em>doorbell_reg &#x3D; db_val;                                 &#x2F;&#x2F; Device-nGnRnE,无需 DC<br>接收方向(CQ 轮询)读前要 <code>DC CIVAC</code>+DSB;<code>DC IVAC</code> 是 EL1 特权,用户态只能 CIVAC—— 所以*<em>实务一律把 SQ&#x2F;CQ&#x2F;dbrec 放 non-cacheable 绕开 cache maintenance,只对 payload 做 streaming sync</em></em>。</p>
+<ol start="12">
+<li>LFB 资源竞争</li>
+</ol>
+<p>RFO 与 WC 抢同一个池<br>LFB(~10-12&#x2F;核)同时服务:load miss、store RFO、WC 合并、非临时写、prefetch。 <strong>RFO 和 WC 确实抢资源。</strong></p>
+<p>占用性质不同<br>占用时长谁决定释放RFO内存延迟(有界):L2≈12 &#x2F; L3≈40 &#x2F; DRAM≈200+ cycle硬件,填完自动放WC到 fence &#x2F; 满为止软件,可能拖很久<br>两个方向的干扰</p>
+<ul>
+<li><strong>RFO 挤 WC</strong>:大量 miss 高频占 LFB → WC 攒不下 → 提前碎逐出 → 碎 TLP、吞吐降、BF 延迟涨。</li>
+<li><strong>WC 挤 RFO</strong>:狂发 WC 又不及时 fence → LFB 被长期握住 → 新 RFO&#x2F;load 阻塞等释放。用 Little 定律:<code>占用数 = 到达率 × 单个占用时长</code>,高 miss 率占满池即挤压 WC。</li>
+</ul>
+<p>规避<br>WC 写<strong>地址集中</strong>(别散写 &gt;12 个不同 64B 行)、<strong>及时 sfence</strong>、<strong>别跟大量 cache-miss 的 WB 流量混跑</strong>。</p>
+<ol start="13">
+<li>核心结论速查</li>
+</ol>
+<ul>
+<li><strong>doorbell 前只需一次 barrier</strong>,不是两次。mlx5 SQ 走”doorbell 模型”, WQE 内部字段顺序 HW 看不到。</li>
+<li><strong>barrier 管顺序&#x2F;可见性,不通知设备(doorbell 才通知)、不刷 DRAM</strong>。 x86 上 WB 的这条基本是编译器 barrier;真 sfence 只为 WC(BlueFlame)。</li>
+<li><strong>WB</strong>:RFO 取整 64B 进 L1D 并夺独占 → 就地改 8B → 行赖在 L1D(M 态)→ 驱逐才回写; 设备靠 snoop 从 cache 直接读,DRAM 没碰。</li>
+<li><strong>WC</strong>:LFB 64B 合并、LFB 间乱序、需 sfence。<strong>UC</strong>:不合并不缓存不乱序的最严格类型, 一写一事务;<strong>不是 WC 简化版,是它的反面</strong>。</li>
+<li><strong>BlueFlame</strong>:用 WC 把整条 WQE 直推网卡省 DMA;但 ring 副本 + producer index 始终是权威, push 乱序&#x2F;拼不齐就回退 DMA 回读——正确性锚在 ring,不锚在 push。</li>
+<li><strong>PCIe</strong>:64B 是 CPU 合并写的粒度,MPS 是 PCIe 打包的尺寸帽子,中间没有”凑满 256 再发”这一步; RC 靠<strong>地址连续</strong>(非身份)决定合并,设备按<strong>地址归位</strong>重组,靠 coverage 位图判齐。</li>
+<li><strong>一致性 vs 非一致 DMA</strong>:coherency 管”值同步&#x2F;刷不刷 cache”,barrier 管”顺序&#x2F;何时可见”—— 两条正交的轴。只有 non-coherent 才真刷 cache(<code>DC</code> 指令)。</li>
+<li><strong>ARM</strong>:排序点没变多,只是把 x86 白嫖的顺序全按真 barrier(DMB&#x2F;DSB&#x2F;STLR)收费, 内存类型换成 Normal &#x2F; Device-nGnRnE 那套。</li>
+<li><strong>LFB 竞争</strong>:瓶颈是池小(~10-12),不是 RFO 慢。高 miss 率按 Little 定律占满池即挤 WC。</li>
+</ul>
+<h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
+<li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2061100810134623162">https://zhuanlan.zhihu.com/p/2061100810134623162</a></li>
+</ul>
+
+  </div>
+
+  
+
+  
+<section class="article__links" aria-label="链接统计">
+  <section class="links-panel" id="backlinks" aria-labelledby="backlinks-head">
+    <div class="links-panel__head" id="backlinks-head">
+      <span class="links-panel__title">链入页面</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">暂无其他页面链接到这里。</p>
+    
+  </section>
+
+  <section class="links-panel" id="outlinks" aria-labelledby="outlinks-head">
+    <div class="links-panel__head" id="outlinks-head">
+      <span class="links-panel__title">链出页面</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">本页没有链出到其他条目。</p>
+    
+  </section>
+
+  <section class="links-panel links-panel--broken" id="broken-links" aria-labelledby="broken-head">
+    <div class="links-panel__head" id="broken-head">
+      <span class="links-panel__title">断链</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">没有断链，所有链接均有效。</p>
+    
+  </section>
+</section>
+
+  
+
+
+
+  <footer class="article__footer" id="page-footer">
+    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
+    </p>
+    
+  </footer>
+</article>
+
+    </main>
+  </div>
+
+  
+<footer class="wiki-footer" role="contentinfo">
+  <div class="wiki-footer__inner">
+    <div class="wiki-footer__brand-col">
+      <p class="wiki-footer__brand">HexWiki</p>
+      <p class="wiki-footer__text">除非另有说明，本站内容均采用 CC BY-SA 4.0 许可协议授权。</p>
+      <p class="wiki-footer__license">
+        <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">CC BY-SA 4.0</a>
+      </p>
+    </div>
+    <nav class="wiki-footer__links" aria-label="工具">
+      
+      
+      <a class="wiki-footer__link" href="/hexowiki/collections/">文档库</a>
+      <a class="wiki-footer__link" href="/hexowiki/tags/">标签</a>
+      <a class="wiki-footer__link" href="/hexowiki/archives/">归档</a>
+      
+    </nav>
+    <p class="wiki-footer__meta">由 <a href="https://hexo.io" rel="noopener" target="_blank">Hexo</a> 生成 · HexWiki 主题</p>
+  </div>
+</footer>
+
+  
+
+<div class="rag-chat" data-rag data-api="http://192.168.10.17:8787/api/rag/chat" data-search="/hexowiki/wiki-search.json?v=0.3.9" data-title="知识库问答">
+  <button class="rag-chat__launcher" type="button" data-rag-open aria-controls="rag-chat-panel" aria-expanded="false" title="知识库问答">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M4 5.5h16v11H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M8 10h8M8 13.2h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <span>问答</span>
+  </button>
+
+  <section class="rag-chat__panel" id="rag-chat-panel" data-rag-panel role="dialog" aria-modal="false" aria-label="知识库问答" hidden>
+    <header class="rag-chat__header">
+      <div class="rag-chat__heading">
+        <span class="rag-chat__dot" aria-hidden="true"></span>
+        <div>
+          <strong>知识库问答</strong>
+          <span>基于本站文档检索并生成回答</span>
+        </div>
+      </div>
+      <button class="rag-chat__close" type="button" data-rag-close aria-label="关闭问答" title="关闭">
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="m4 4 12 12M16 4 4 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div class="rag-chat__messages" data-rag-messages role="log" aria-live="polite" aria-relevant="additions text">
+      <div class="rag-chat__welcome" data-rag-welcome>
+        <p>问一个关于知识库的问题。我会先在站内检索相关段落，再让本地模型据此回答。</p>
+        <div class="rag-chat__suggestions">
+          <button type="button" data-rag-suggest>RAG 和向量数据库有什么关系？</button>
+          <button type="button" data-rag-suggest>总结一下 RAG 的核心流程</button>
+          <button type="button" data-rag-suggest>Stable Diffusion 的采样过程是什么？</button>
+        </div>
+      </div>
+    </div>
+
+    <form class="rag-chat__form" data-rag-form>
+      <label class="visually-hidden" for="rag-chat-input">输入问题</label>
+      <textarea class="rag-chat__input" id="rag-chat-input" data-rag-input rows="1" maxlength="2000" placeholder="问知识库里的任何内容…（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+      <button class="rag-chat__send" type="submit" data-rag-send>
+        <span data-rag-send-label>发送</span>
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="m3 10 13-6-3.2 12-3.1-4.4L3 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </form>
+    <p class="rag-chat__status" data-rag-status>回答由本地模型生成，可能有误；请以原文为准。</p>
+  </section>
+</div>
+
+
+  
+<script src="/hexowiki/js/app.js?v=0.3.9" defer></script>
+
+<script src="/hexowiki/js/rag.js?v=0.3.9" defer></script>
+
+
+<script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
+
+
+
+
+</body>
+</html>

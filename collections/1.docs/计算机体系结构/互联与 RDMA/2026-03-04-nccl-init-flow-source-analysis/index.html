@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析 - HexWiki</title>
+<meta name="description" content="文档与笔记">
+<link rel="canonical" href="https://wanger-sjtu.github.io/hexowiki/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/">
+
+<meta property="og:site_name" content="HexWiki">
+<meta property="og:title" content="NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析">
+<meta property="og:description" content="文档与笔记">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://wanger-sjtu.github.io/hexowiki/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/">
+
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101418" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/hexowiki/images/hexowiki/logo.svg">
+
+<link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
+
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
+<script>
+  /* 在首次绘制前应用主题，避免闪白 */
+  (function () {
+    var root = document.documentElement;
+    var theme = null;
+    try { theme = localStorage.getItem('hexowiki.theme'); } catch (e) {}
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+    root.setAttribute('data-theme', theme);
+    root.style.colorScheme = theme;
+    try {
+      var sidebar = localStorage.getItem('hexowiki.sidebar');
+      if (sidebar === 'collapsed') root.setAttribute('data-sidebar', 'collapsed');
+    } catch (e) {}
+  })();
+</script>
+
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body class="wiki-body" data-root="/hexowiki/" data-layout="post" data-table-scroll="on" data-missing-toast="红链：该条目尚未创建，欢迎参与贡献。">
+  <a class="skip-link" href="#wiki-main">跳到正文</a>
+
+  
+<header class="wiki-header" role="banner">
+  <button class="menu-toggle" type="button" data-menu-toggle aria-controls="wiki-sidebar" aria-expanded="false" aria-label="打开导航" title="打开导航" data-label-open="打开导航" data-label-close="关闭导航">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d="M2.5 5h15M2.5 10h15M2.5 15h15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+  </button>
+
+  <a class="wiki-header__brand" href="/hexowiki/" title="来自 HexWiki，自由的知识库" aria-label="HexWiki — 来自 HexWiki，自由的知识库">
+    <span class="wiki-header__logo" aria-hidden="true">
+      <svg width="38" height="38" viewBox="0 0 48 48" focusable="false">
+        <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="2" opacity="0.75"/>
+        <ellipse cx="24" cy="24" rx="9.5" ry="21" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <ellipse cx="24" cy="24" rx="21" ry="8.5" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <path d="M3.6 18h40.8M3.6 30h40.8" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.55"/>
+        <circle cx="24" cy="24" r="10" fill="var(--bg, #fff)" stroke="var(--link, #3366cc)" stroke-width="1.6"/>
+        <text x="24" y="29.6" font-family="Georgia, 'Times New Roman', serif" font-size="15" font-weight="600" fill="currentColor" text-anchor="middle">W</text>
+      </svg>
+    </span>
+    <span class="wiki-header__wordmark">
+      <span class="wiki-header__title">HexWiki</span>
+      <span class="wiki-header__tagline">文档与笔记</span>
+    </span>
+  </a>
+
+  
+  <form class="wiki-search" role="search" action="/hexowiki/collections/" method="get" data-search-form data-src="/hexowiki/wiki-search.json?v=0.3.9" data-limit="8">
+    <label class="visually-hidden" for="wiki-search-input">搜索本站</label>
+    <svg class="wiki-search__icon" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+      <path d="m12.8 12.8 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <input class="wiki-search__input" id="wiki-search-input" type="search" name="q" placeholder="搜索 HexWiki" autocomplete="off" spellcheck="false"
+      aria-label="搜索本站" aria-autocomplete="list" aria-controls="search-suggest" aria-expanded="false" role="combobox">
+    <kbd class="wiki-search__kbd" aria-hidden="true">/</kbd>
+    <button class="wiki-search__button" type="submit">
+      <span class="wiki-search__button-text">搜索</span>
+    </button>
+    <div class="search-suggest" id="search-suggest" role="listbox" aria-label="搜索本站" data-empty="没有找到匹配的条目" data-loading="正在搜索…" hidden></div>
+  </form>
+  
+
+  <nav class="wiki-header__nav" aria-label="工具">
+    
+    <a class="wiki-header__link" href="/hexowiki/collections/">文档库</a>
+    <button class="wiki-header__link wiki-header__link--rag" type="button" data-rag-open aria-controls="rag-chat-panel" aria-expanded="false">问答</button>
+    <a class="wiki-header__link" href="/hexowiki/tags/">标签</a>
+    
+    
+    
+    
+    
+    <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="切换深色模式" title="切换深色模式" data-label-light="浅色模式" data-label-dark="深色模式">
+      <svg class="theme-toggle__icon theme-toggle__icon--sun" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+      <svg class="theme-toggle__icon theme-toggle__icon--moon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg>
+    </button>
+    
+  </nav>
+</header>
+
+
+  <div class="wiki-shell" id="wiki-shell">
+    
+<aside class="wiki-sidebar" id="wiki-sidebar" aria-label="来自 HexWiki，自由的知识库">
+  <div class="wiki-sidebar__inner">
+    <div class="wiki-sidebar__top">
+      <span class="wiki-sidebar__heading">文档目录<span class="wiki-sidebar__count">1782</span></span>
+      <div class="wiki-sidebar__actions">
+        <button class="sidebar-collapse" type="button" data-sidebar-collapse aria-label="隐藏导航" title="隐藏导航">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M10.5 3.5 6 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    
+    <div class="sidebar-search">
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <label class="visually-hidden" for="nav-tree-filter">筛选目录</label>
+      <input class="nav-tree__filter" id="nav-tree-filter" type="search" placeholder="搜索文档、目录…" aria-label="筛选目录" autocomplete="off" data-nav-filter>
+      <kbd>/</kbd>
+    </div>
+    
+
+    <nav class="wiki-sidebar__nav" aria-label="工具">
+      
+
+<div class="nav-tree" data-nav-tree>
+  <div data-nav-part="wiki"><ul class="nav-tree__list" data-depth="0"><li class="nav-tree__item nav-tree__group is-open" data-nav-type="group"><button class="nav-tree__toggle" type="button" aria-expanded="true" aria-controls="nav-children-0" data-nav-key="group:工程笔记"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nav-tree__label">工程笔记</span><span class="nav-tree__badge">2</span></button><div class="nav-tree__children" id="nav-children-0"><ul class="nav-tree__list" data-depth="1"><li class="nav-tree__item" data-nav-type="page"><a class="nav-tree__link" href="/hexowiki/wiki/2026-10-30-freetoken-cpu-mem-jit/"><span class="nav-tree__link-text">FreeToken 推理链路与 JIT</span></a></li><li class="nav-tree__item" data-nav-type="page"><a class="nav-tree__link" href="/hexowiki/wiki/2026-10-31-prefill-compute-loading/"><span class="nav-tree__link-text">Prefill 计算与专家加载</span></a></li></ul></div></li></ul></div>
+  
+  <ul class="nav-tree__list" data-depth="0" data-nav-part="docs">
+    <li class="nav-tree__item" data-nav-type="page">
+      <a class="nav-tree__link" href="/hexowiki/collections/">
+        <span class="nav-tree__link-text">文档库</span>
+        <span class="nav-tree__badge">1782</span>
+      </a>
+    </li>
+    <li class="nav-tree__item nav-tree__group is-open" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="true" aria-controls="docs-children-0" data-nav-key="doc:1.docs"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/"><span class="nav-tree__link-text">1.docs</span><span class="nav-tree__badge">1781</span></a></div><div class="nav-tree__children" id="docs-children-0"><ul class="nav-tree__list" data-depth="1"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-1" data-nav-key="doc:1.docs/计算机体系结构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/"><span class="nav-tree__link-text">计算机体系结构</span><span class="nav-tree__badge">406</span></a></div><div class="nav-tree__children" id="docs-children-1" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/互联与-RDMA/"><span class="nav-tree__link-text">互联与 RDMA</span><span class="nav-tree__badge">80</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/AI-芯片与-NPU/"><span class="nav-tree__link-text">AI 芯片与 NPU</span><span class="nav-tree__badge">63</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/GPU-微架构与调度/"><span class="nav-tree__link-text">GPU 微架构与调度</span><span class="nav-tree__badge">44</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/Cache-与内存层次/"><span class="nav-tree__link-text">Cache 与内存层次</span><span class="nav-tree__badge">30</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/虚拟内存与页表/"><span class="nav-tree__link-text">虚拟内存与页表</span><span class="nav-tree__badge">27</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/GEMM-与算子优化/"><span class="nav-tree__link-text">GEMM 与算子优化</span><span class="nav-tree__badge">25</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/内存与-DRAM/"><span class="nav-tree__link-text">内存与 DRAM</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/内存模型与同步/"><span class="nav-tree__link-text">内存模型与同步</span><span class="nav-tree__badge">17</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/流水线与-CPU-微结构/"><span class="nav-tree__link-text">流水线与 CPU 微结构</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/编译器与-IR/"><span class="nav-tree__link-text">编译器与 IR</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/学习资源与路线/"><span class="nav-tree__link-text">学习资源与路线</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/ARM-架构实践/"><span class="nav-tree__link-text">ARM 架构实践</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/性能分析与-Roofline/"><span class="nav-tree__link-text">性能分析与 Roofline</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/NEON-与移动端优化/"><span class="nav-tree__link-text">NEON 与移动端优化</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/SIMD-与向量化/"><span class="nav-tree__link-text">SIMD 与向量化</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/存储与闪存/"><span class="nav-tree__link-text">存储与闪存</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/性能分析与-TMA/"><span class="nav-tree__link-text">性能分析与 TMA</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/ARM-SVE-指令集/"><span class="nav-tree__link-text">ARM SVE 指令集</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/图形与渲染/"><span class="nav-tree__link-text">图形与渲染</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机体系结构/指令集与嵌套并行/"><span class="nav-tree__link-text">指令集与嵌套并行</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-22" data-nav-key="doc:1.docs/LLM 推理与架构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/"><span class="nav-tree__link-text">LLM 推理与架构</span><span class="nav-tree__badge">285</span></a></div><div class="nav-tree__children" id="docs-children-22" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/注意力机制与架构之争/"><span class="nav-tree__link-text">注意力机制与架构之争</span><span class="nav-tree__badge">45</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推理系统与内存管理/"><span class="nav-tree__link-text">推理系统与内存管理</span><span class="nav-tree__badge">43</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/KV-Cache-与显存优化/"><span class="nav-tree__link-text">KV Cache 与显存优化</span><span class="nav-tree__badge">42</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/MoE/"><span class="nav-tree__link-text">MoE</span><span class="nav-tree__badge">34</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推测解码/"><span class="nav-tree__link-text">推测解码</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/分布式训练/"><span class="nav-tree__link-text">分布式训练</span><span class="nav-tree__badge">16</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/投机解码/"><span class="nav-tree__link-text">投机解码</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/上下文扩展与位置编码/"><span class="nav-tree__link-text">上下文扩展与位置编码</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/微调与适配器/"><span class="nav-tree__link-text">微调与适配器</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/预训练语言模型/"><span class="nav-tree__link-text">预训练语言模型</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/推理优化/"><span class="nav-tree__link-text">推理优化</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/稀疏注意力与稀疏计算/"><span class="nav-tree__link-text">稀疏注意力与稀疏计算</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/解码与采样/"><span class="nav-tree__link-text">解码与采样</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/KV-Cache优化/"><span class="nav-tree__link-text">KV Cache优化</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/词向量与表征/"><span class="nav-tree__link-text">词向量与表征</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/端侧推理优化/"><span class="nav-tree__link-text">端侧推理优化</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/LLM-推理与架构/训练显存与激活卸载/"><span class="nav-tree__link-text">训练显存与激活卸载</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-41" data-nav-key="doc:1.docs/系统与性能"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/"><span class="nav-tree__link-text">系统与性能</span><span class="nav-tree__badge">219</span></a></div><div class="nav-tree__children" id="docs-children-41" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/深度学习编译器/"><span class="nav-tree__link-text">深度学习编译器</span><span class="nav-tree__badge">41</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/GPU-算子优化/"><span class="nav-tree__link-text">GPU 算子优化</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/存储与闪存/"><span class="nav-tree__link-text">存储与闪存</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/内核与系统机制/"><span class="nav-tree__link-text">内核与系统机制</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/开发环境与工具链/"><span class="nav-tree__link-text">开发环境与工具链</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/性能瓶颈分析/"><span class="nav-tree__link-text">性能瓶颈分析</span><span class="nav-tree__badge">18</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/C-语言与-ABI/"><span class="nav-tree__link-text">C++ 语言与 ABI</span><span class="nav-tree__badge">14</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/并发与线程模型/"><span class="nav-tree__link-text">并发与线程模型</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/CPU-微架构/"><span class="nav-tree__link-text">CPU 微架构</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/系统底层与裸机编程/"><span class="nav-tree__link-text">系统底层与裸机编程</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/移动端-CPU-优化/"><span class="nav-tree__link-text">移动端 CPU 优化</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/内存池与分配器/"><span class="nav-tree__link-text">内存池与分配器</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/SIMD-与向量化/"><span class="nav-tree__link-text">SIMD 与向量化</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/计算库与硬件加速/"><span class="nav-tree__link-text">计算库与硬件加速</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/CuTe-与布局抽象/"><span class="nav-tree__link-text">CuTe 与布局抽象</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/DMA-与数据搬运/"><span class="nav-tree__link-text">DMA 与数据搬运</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/系统与性能/移动端开发/"><span class="nav-tree__link-text">移动端开发</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-59" data-nav-key="doc:1.docs/AI 工程"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/"><span class="nav-tree__link-text">AI 工程</span><span class="nav-tree__badge">163</span></a></div><div class="nav-tree__children" id="docs-children-59" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/RL-Infra/"><span class="nav-tree__link-text">RL Infra</span><span class="nav-tree__badge">22</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-框架与范式/"><span class="nav-tree__link-text">Agent 框架与范式</span><span class="nav-tree__badge">20</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Harness-工程/"><span class="nav-tree__link-text">Harness 工程</span><span class="nav-tree__badge">17</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/求职与面经/"><span class="nav-tree__link-text">求职与面经</span><span class="nav-tree__badge">14</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-记忆与上下文/"><span class="nav-tree__link-text">Agent 记忆与上下文</span><span class="nav-tree__badge">13</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-编程实践/"><span class="nav-tree__link-text">AI 编程实践</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/LLM-使用方法/"><span class="nav-tree__link-text">LLM 使用方法</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-工程实践/"><span class="nav-tree__link-text">Agent 工程实践</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-资讯速递/"><span class="nav-tree__link-text">AI 资讯速递</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Skill-工程/"><span class="nav-tree__link-text">Skill 工程</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/AI-时代的研发组织/"><span class="nav-tree__link-text">AI 时代的研发组织</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/LLM-native-应用策略/"><span class="nav-tree__link-text">LLM-native 应用策略</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/上下文工程/"><span class="nav-tree__link-text">上下文工程</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/Agent-验证与架构/"><span class="nav-tree__link-text">Agent 验证与架构</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-工程/结构化输出/"><span class="nav-tree__link-text">结构化输出</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-76" data-nav-key="doc:1.docs/观点与行业观察"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/"><span class="nav-tree__link-text">观点与行业观察</span><span class="nav-tree__badge">88</span></a></div><div class="nav-tree__children" id="docs-children-76" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/社会观察/"><span class="nav-tree__link-text">社会观察</span><span class="nav-tree__badge">26</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/职场/"><span class="nav-tree__link-text">职场</span><span class="nav-tree__badge">22</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/科技产业观察/"><span class="nav-tree__link-text">科技产业观察</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/表征与知识/"><span class="nav-tree__link-text">表征与知识</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/互联网生态/"><span class="nav-tree__link-text">互联网生态</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/大模型竞争力/"><span class="nav-tree__link-text">大模型竞争力</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/工程师转型/"><span class="nav-tree__link-text">工程师转型</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/开源与闭源之争/"><span class="nav-tree__link-text">开源与闭源之争</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/碎片想法/"><span class="nav-tree__link-text">碎片想法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/观点与行业观察/行业大模型之辩/"><span class="nav-tree__link-text">行业大模型之辩</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-87" data-nav-key="doc:1.docs/机器学习"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/"><span class="nav-tree__link-text">机器学习</span><span class="nav-tree__badge">74</span></a></div><div class="nav-tree__children" id="docs-children-87" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/学习理论/"><span class="nav-tree__link-text">学习理论</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/训练技巧/"><span class="nav-tree__link-text">训练技巧</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/优化器/"><span class="nav-tree__link-text">优化器</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/Scaling-Law/"><span class="nav-tree__link-text">Scaling Law</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/概率与不确定性/"><span class="nav-tree__link-text">概率与不确定性</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/RL-与-Scaling/"><span class="nav-tree__link-text">RL 与 Scaling</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/数据与评估/"><span class="nav-tree__link-text">数据与评估</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/优化算法/"><span class="nav-tree__link-text">优化算法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/信号处理与算法/"><span class="nav-tree__link-text">信号处理与算法</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/半监督学习/"><span class="nav-tree__link-text">半监督学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/少样本学习/"><span class="nav-tree__link-text">少样本学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/弱监督学习/"><span class="nav-tree__link-text">弱监督学习</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/损失函数/"><span class="nav-tree__link-text">损失函数</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/推荐系统/"><span class="nav-tree__link-text">推荐系统</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/机器学习/自监督学习/"><span class="nav-tree__link-text">自监督学习</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-103" data-nav-key="doc:1.docs/RAG 与搜索"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/"><span class="nav-tree__link-text">RAG 与搜索</span><span class="nav-tree__badge">71</span></a></div><div class="nav-tree__children" id="docs-children-103" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/检索优化/"><span class="nav-tree__link-text">检索优化</span><span class="nav-tree__badge">15</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/Embedding-模型/"><span class="nav-tree__link-text">Embedding 模型</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/高级-RAG-技术/"><span class="nav-tree__link-text">高级 RAG 技术</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/长上下文与-RAG-之争/"><span class="nav-tree__link-text">长上下文与 RAG 之争</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/RAG-框架/"><span class="nav-tree__link-text">RAG 框架</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/RAG-评估/"><span class="nav-tree__link-text">RAG 评估</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/文本分块/"><span class="nav-tree__link-text">文本分块</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/向量数据库/"><span class="nav-tree__link-text">向量数据库</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/RAG-与搜索/LLM-与信息检索/"><span class="nav-tree__link-text">LLM 与信息检索</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-113" data-nav-key="doc:1.docs/经济与金融"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/"><span class="nav-tree__link-text">经济与金融</span><span class="nav-tree__badge">56</span></a></div><div class="nav-tree__children" id="docs-children-113" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/投资与周期/"><span class="nav-tree__link-text">投资与周期</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/宏观分析/"><span class="nav-tree__link-text">宏观分析</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/AI-与实体经济/"><span class="nav-tree__link-text">AI 与实体经济</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/房地产/"><span class="nav-tree__link-text">房地产</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/区域发展与政策/"><span class="nav-tree__link-text">区域发展与政策</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/半导体与存储周期/"><span class="nav-tree__link-text">半导体与存储周期</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/经济与金融/量化与投资/"><span class="nav-tree__link-text">量化与投资</span><span class="nav-tree__badge">4</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-121" data-nav-key="doc:1.docs/计算机视觉"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/"><span class="nav-tree__link-text">计算机视觉</span><span class="nav-tree__badge">55</span></a></div><div class="nav-tree__children" id="docs-children-121" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/目标检测/"><span class="nav-tree__link-text">目标检测</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/图像增强/"><span class="nav-tree__link-text">图像增强</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/三维重建/"><span class="nav-tree__link-text">三维重建</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/分割网络/"><span class="nav-tree__link-text">分割网络</span><span class="nav-tree__badge">6</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/任务体系与迁移学习/"><span class="nav-tree__link-text">任务体系与迁移学习</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/计算摄影与-ISP/"><span class="nav-tree__link-text">计算摄影与 ISP</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/三维重建与渲染/"><span class="nav-tree__link-text">三维重建与渲染</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/具身智能与机器人/"><span class="nav-tree__link-text">具身智能与机器人</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/卷积与位置编码/"><span class="nav-tree__link-text">卷积与位置编码</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/可解释性与可视化/"><span class="nav-tree__link-text">可解释性与可视化</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/图形与渲染/"><span class="nav-tree__link-text">图形与渲染</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/手机影像/"><span class="nav-tree__link-text">手机影像</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/计算机视觉/自动驾驶/"><span class="nav-tree__link-text">自动驾驶</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-135" data-nav-key="doc:1.docs/生活与健康"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/"><span class="nav-tree__link-text">生活与健康</span><span class="nav-tree__badge">53</span></a></div><div class="nav-tree__children" id="docs-children-135" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/探店美食/"><span class="nav-tree__link-text">探店美食</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/家庭教育/"><span class="nav-tree__link-text">家庭教育</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/趣味视频/"><span class="nav-tree__link-text">趣味视频</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/家常菜谱/"><span class="nav-tree__link-text">家常菜谱</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生活与健康/旅行攻略/"><span class="nav-tree__link-text">旅行攻略</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-141" data-nav-key="doc:1.docs/学习资源"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/"><span class="nav-tree__link-text">学习资源</span><span class="nav-tree__badge">52</span></a></div><div class="nav-tree__children" id="docs-children-141" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/从零训练教程/"><span class="nav-tree__link-text">从零训练教程</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/博客推荐/"><span class="nav-tree__link-text">博客推荐</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/主题书单/"><span class="nav-tree__link-text">主题书单</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/公开课程/"><span class="nav-tree__link-text">公开课程</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/学习方法与路径/"><span class="nav-tree__link-text">学习方法与路径</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/学习资源/面试与学习路线/"><span class="nav-tree__link-text">面试与学习路线</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-148" data-nav-key="doc:1.docs/深度学习架构"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/"><span class="nav-tree__link-text">深度学习架构</span><span class="nav-tree__badge">50</span></a></div><div class="nav-tree__children" id="docs-children-148" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/机制思考/"><span class="nav-tree__link-text">机制思考</span><span class="nav-tree__badge">15</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/算子实现与卷积/"><span class="nav-tree__link-text">算子实现与卷积</span><span class="nav-tree__badge">9</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/Transformer-组件/"><span class="nav-tree__link-text">Transformer 组件</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/归一化/"><span class="nav-tree__link-text">归一化</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/残差与连接机制/"><span class="nav-tree__link-text">残差与连接机制</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/开源模型观察/"><span class="nav-tree__link-text">开源模型观察</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/注意力机制/"><span class="nav-tree__link-text">注意力机制</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/稀疏性与剪枝/"><span class="nav-tree__link-text">稀疏性与剪枝</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/深度学习架构/训练框架/"><span class="nav-tree__link-text">训练框架</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-158" data-nav-key="doc:1.docs/模型量化与压缩"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/"><span class="nav-tree__link-text">模型量化与压缩</span><span class="nav-tree__badge">40</span></a></div><div class="nav-tree__children" id="docs-children-158" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/量化实践/"><span class="nav-tree__link-text">量化实践</span><span class="nav-tree__badge">11</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/端侧部署适配/"><span class="nav-tree__link-text">端侧部署适配</span><span class="nav-tree__badge">8</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/训练后量化/"><span class="nav-tree__link-text">训练后量化</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/低精度训练/"><span class="nav-tree__link-text">低精度训练</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/模型量化与压缩/浮点数格式与数值精度/"><span class="nav-tree__link-text">浮点数格式与数值精度</span><span class="nav-tree__badge">3</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-164" data-nav-key="doc:1.docs/软件工程"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/"><span class="nav-tree__link-text">软件工程</span><span class="nav-tree__badge">40</span></a></div><div class="nav-tree__children" id="docs-children-164" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/软件架构/"><span class="nav-tree__link-text">软件架构</span><span class="nav-tree__badge">7</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/架构抽象与封装/"><span class="nav-tree__link-text">架构抽象与封装</span><span class="nav-tree__badge">4</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/团队协作/"><span class="nav-tree__link-text">团队协作</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/算法与数据结构/"><span class="nav-tree__link-text">算法与数据结构</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/软件工程/职业成长/"><span class="nav-tree__link-text">职业成长</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-170" data-nav-key="doc:1.docs/商业与思考"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/"><span class="nav-tree__link-text">商业与思考</span><span class="nav-tree__badge">38</span></a></div><div class="nav-tree__children" id="docs-children-170" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/管理与领导力/"><span class="nav-tree__link-text">管理与领导力</span><span class="nav-tree__badge">19</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/IPO-与资本/"><span class="nav-tree__link-text">IPO 与资本</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/商业与思考/职场/"><span class="nav-tree__link-text">职场</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-174" data-nav-key="doc:1.docs/多模态与生成"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/"><span class="nav-tree__link-text">多模态与生成</span><span class="nav-tree__badge">34</span></a></div><div class="nav-tree__children" id="docs-children-174" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/视觉语言对齐/"><span class="nav-tree__link-text">视觉语言对齐</span><span class="nav-tree__badge">12</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/视频生成/"><span class="nav-tree__link-text">视频生成</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/语音与音频/"><span class="nav-tree__link-text">语音与音频</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/UI-理解/"><span class="nav-tree__link-text">UI 理解</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/可控生成/"><span class="nav-tree__link-text">可控生成</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/图像生成工具/"><span class="nav-tree__link-text">图像生成工具</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/多模态与生成/多模态幻觉与评估/"><span class="nav-tree__link-text">多模态幻觉与评估</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-182" data-nav-key="doc:1.docs/历史与人文"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/"><span class="nav-tree__link-text">历史与人文</span><span class="nav-tree__badge">23</span></a></div><div class="nav-tree__children" id="docs-children-182" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/中国历史/"><span class="nav-tree__link-text">中国历史</span><span class="nav-tree__badge">10</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/哲学与宗教/"><span class="nav-tree__link-text">哲学与宗教</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/科技史话/"><span class="nav-tree__link-text">科技史话</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/历史与人文/诗词与文学/"><span class="nav-tree__link-text">诗词与文学</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-187" data-nav-key="doc:1.docs/工具与工作流"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/"><span class="nav-tree__link-text">工具与工作流</span><span class="nav-tree__badge">20</span></a></div><div class="nav-tree__children" id="docs-children-187" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/Skill-工程/"><span class="nav-tree__link-text">Skill 工程</span><span class="nav-tree__badge">5</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/知识管理/"><span class="nav-tree__link-text">知识管理</span><span class="nav-tree__badge">3</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/AI-编程工具/"><span class="nav-tree__link-text">AI 编程工具</span><span class="nav-tree__badge">2</span></a></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/工具与工作流/素材采集/"><span class="nav-tree__link-text">素材采集</span><span class="nav-tree__badge">2</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><button class="nav-tree__toggle" type="button" aria-expanded="false" aria-controls="docs-children-192" data-nav-key="doc:1.docs/AI 应用"><svg class="nav-tree__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 3.25 5 6.25 8 3.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-应用/"><span class="nav-tree__link-text">AI 应用</span><span class="nav-tree__badge">9</span></a></div><div class="nav-tree__children" id="docs-children-192" hidden><ul class="nav-tree__list" data-depth="2"><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/AI-应用/本地语义搜索/"><span class="nav-tree__link-text">本地语义搜索</span><span class="nav-tree__badge">3</span></a></div></li></ul></div></li><li class="nav-tree__item nav-tree__group" data-nav-type="group"><div class="nav-tree__docs-head"><span class="nav-tree__toggle-spacer" aria-hidden="true"></span><a class="nav-tree__link" href="/hexowiki/collections/1.docs/生成模型/"><span class="nav-tree__link-text">生成模型</span><span class="nav-tree__badge">4</span></a></div></li></ul></div></li>
+  </ul>
+  
+</div>
+
+
+    </nav>
+
+    
+    <div class="sidebar-status">
+      <span class="live-dot"></span>
+      <span>1782 篇文档 · 195 个目录</span>
+    </div>
+    
+
+    
+
+    <div class="sidebar-tools">
+      
+      
+      
+      <a class="sidebar-tools__link" href="/hexowiki/collections/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3.5h4.2c.7 0 1.3.6 1.3 1.3v8.7c0-.8-.6-1.4-1.3-1.4H2.5zM13.5 3.5H9.3c-.7 0-1.3.6-1.3 1.3v8.7c0-.8.6-1.4 1.3-1.4h4.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        <span>文档库</span>
+      </a>
+      
+      <a class="sidebar-tools__link" href="/hexowiki/tags/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 2.5h5.2L14 8.8 8.8 14 2.5 7.7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="5.6" cy="5.6" r="1.1" fill="currentColor"/></svg>
+        <span>标签</span>
+      </a>
+      <a class="sidebar-tools__link" href="/hexowiki/archives/">
+        <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="3" width="11" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 6.5h11M5.5 3v3.5" stroke="currentColor" stroke-width="1.2"/></svg>
+        <span>归档</span>
+      </a>
+    </div>
+
+    <p class="wiki-sidebar__license">内容采用 CC BY-SA 4.0 许可。</p>
+  </div>
+</aside>
+
+    <div class="wiki-sidebar-overlay" data-sidebar-overlay hidden></div>
+    <main class="wiki-main" id="wiki-main" tabindex="-1">
+      
+<article class="article" data-page-key="_posts/collections/1.docs/计算机体系结构/互联与 RDMA/2026-03-04-nccl-init-flow-source-analysis/index" data-page-title="NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析">
+  
+<nav class="breadcrumb" aria-label="首页">
+  <ol class="breadcrumb__list">
+    
+    <li class="breadcrumb__item">
+      
+      <a class="breadcrumb__link" href="/hexowiki/">首页</a>
+      
+    </li>
+    
+    <li class="breadcrumb__item is-current">
+      
+      <span class="breadcrumb__current" aria-current="page">NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析</span>
+      
+    </li>
+    
+  </ol>
+</nav>
+
+  
+<nav class="article__tabs" aria-label="条目">
+  <div class="tabs__group">
+    <span class="tabs__item is-active" aria-current="page">条目</span>
+    <span class="tabs__item is-disabled" aria-disabled="true" title="演示站点未启用讨论页">讨论</span>
+  </div>
+  <div class="tabs__group tabs__group--actions">
+    <span class="tabs__item is-active" aria-current="page">阅读</span>
+    
+    <span class="tabs__item is-disabled" aria-disabled="true" title="未配置编辑链接">编辑</span>
+    
+    
+    <a class="tabs__item" href="#page-footer">查看历史</a>
+    
+  </div>
+</nav>
+
+
+  <header class="article__header">
+    <h1 class="article__title">NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析</h1>
+    <div class="site-sub">来自 HexWiki，自由的知识库</div>
+    
+    <div class="hatnote">本条目介绍 NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析 的相关内容</div>
+    
+    
+    <div class="article__meta">
+      <span class="article__meta-item">最后更新于 <time datetime="Wed Dec 02">Wed Dec 02</time></span>
+      
+    </div>
+    <div class="link-stats" aria-label="链接统计">
+      <a class="link-stats__item" href="#backlinks">链入 <strong>0</strong></a>
+      <a class="link-stats__item" href="#outlinks">链出 <strong>0</strong></a>
+      <a class="link-stats__item" href="#broken-links">断链 <strong>0</strong></a>
+    </div>
+  </header>
+
+  
+
+
+  
+
+<details class="toc-box" id="wiki-toc" open>
+  <summary class="toc-box__head">目录</summary>
+  <div class="toc-box__body">
+    <ul class="toc-box__list">
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#原文">原文</a>
+      </li>
+      
+    </ul>
+  </div>
+</details>
+
+
+
+  <div class="article__content" id="article-content">
+    <blockquote>
+<p><strong>【标注】</strong> tags: NCCL、初始化、bootstrap、拓扑发现 ｜ 主题：计算机体系结构&#x2F;互联与 RDMA ｜ 摘要：NCCL communicator 初始化全流程源码走读（bootstrap&#x2F;拓扑&#x2F;graph&#x2F;search）。 ｜ 联系：与 NCCL 源码深度解析（总）、基本概念简述（入门）构成 NCCL 三部曲；CCL α-β 模型为算法理论层。</p>
+</blockquote>
+<p>NVIDIA GPU 集合通信库 NCCL 初始化流程源码级剖析<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/69cdcaebb5.jpg" alt="图片"><br>Zhi Huang</p>
+<p>​关注他<br>13 人赞同了该文章</p>
+<p>博客园同号：T-BARBARIANS，欢迎访问！</p>
+<p>本篇内容将从 NCCL（NVIDIA Collective Communications Library） 源码的角度尽量深入剖析 NCCL 初始化的一些关键业务流程。并且希望通过本篇文章的讲解，能够为大家揭开一些 NCCL 的神秘面纱。</p>
+<p>文章内容很长，换言之：信息量很大，一时半会真的说不清楚，有一定的基础门槛。</p>
+<p>如果尝试深入一些去了解 NCCL，可能需要先了解一些 NCCL 的基本概念，可以参考我写的上一篇有关 NCCL 基础介绍的文章：NVIDIA GPU 集合通信库 NCCL 基本概念简述 。</p>
+<p>对于 NCCL 源码，我自己是觉得理解起来挺费劲的。主要是会涉及到很多新知识和新概念，源码里也有很多暴力求解算法，以及触及了大量技术知识盲区，学习起来挺头痛；另外，设备太贵，实验环境比较简陋，只能跟踪到最基础的代码业务流程；再加上才疏学浅，难免有很多撰写不太顺畅，或者理解错误之处，还请各位高手指点一二，共同进步。</p>
+<p>NCCL AllReduce 求和操作demo先举例介绍 NCCL 执行一次 AllReduce Sum 操作的 demo 示例。借助 MPI，使用 NCCL 在多机、多 GPU 实验环境上实现一次 AllReduce Sum 操作，直观的展示 NCCL 完成一次 AllReduce Sum 操作的结果。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/df10bbd573.jpg" alt="图片"><br>运行命令行：</p>
+<p>mpirun –allow-run-as-root -np 4 –host vm1: <span class="math-tex" data-display="0" data-tex="2,vm2:2 ./examples/01_communicators/03_one_device_per_process_mpi/one_device_per_process_mpi"></span></p>
+<ul>
+<li>每个 GPU 都有一个  [ global_rank_id，global_rank_id + 1 ]  浮点数组</li>
+<li>通过 NCCL 实现 AllReduce 求和操作，预期是在所有 GPU 上都将得到相同的全局求和结果  </li>
+<li>每个 GPU 的 <span class="math-tex" data-display="0" data-tex="result_elements"></span>[0] &#x3D; 6</li>
+<li>每个 GPU 的 <span class="math-tex" data-display="0" data-tex="result_elements"></span>[1] &#x3D; 10</li>
+</ul>
+<p>下面是 demo 的部分代码，代码框架来源于 NCCL 源码目录：docs&#x2F;examples&#x2F;01_communicators&#x2F;03_one_device_per_process_mpi&#x2F;one_device_per_process_mpi，并做了一些改动。</p>
+<p>int main(int argc, char *argv[]) {</p>
+<pre><code>// MPI 初始化与拓扑发现
+$MPI_Init$( argc,  argv);
+MPI_Comm_rank(MPI_COMM_WORLD,  $mpi_rank$);   // 为每个MPI进程分配一个全局 $mpi_rank$ id
+MPI_Comm_size(MPI_COMM_WORLD,  $mpi_size$);   // 获取MPI总进程数
+$local_rank$ = getLocalRank(MPI_COMM_WORLD);  // 获取本节点的 $local_rank$ id
+
+// CUDA 设备绑定
+cudaGetDeviceCount( $num_gpus$);
+cudaSetDevice($local_rank$);     // 将每个进程绑定到 $local_rank$ 对应的 GPU
+cudaStreamCreate( stream);
+
+// NCCL 通信器初始化
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="if (mpi_rank == 0)"></span><br>      ncclGetUniqueId( $nccl_id$);  &#x2F;&#x2F; 生成用于唯一标识一个 NCCL 通信域的 Unique ID<br>    $MPI_Bcast$( $nccl_id$, …);     &#x2F;&#x2F; 向其它 MPI 进程广播该 Unique ID<br>    ncclCommInitRank( comm, $mpi_size$, $nccl_id$, $mpi_rank$);</p>
+<pre><code>// 每个 GPU sendbuff 的两个元素设为 [global_rank_id, global_rank_id + 1]
+cudaMalloc(sendbuff/recvbuff, size * sizeof(float));
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="float elements[2] = { (float)comm_rank, (float)(comm_rank + 1) };"></span><br>    cudaMemcpy(sendbuff, elements, …, cudaMemcpyHostToDevice);</p>
+<pre><code>// 利用 GPU 对 elements[2] 个 float 执行 AllReduce Sum
+ncclGroupStart();
+ncclAllReduce(sendbuff, recvbuff, size, ncclFloat, ncclSum, comm, stream);
+ncclGroupEnd();
+cudaStreamSynchronize(stream);
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="printf(&quot;Collective operation completed on rank %d\n&quot;, mpi_rank);"></span></p>
+<pre><code>// 获取 AllReduce Sum 结果
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="float result_elements[len] = {0, 0};"></span><br>    CUDACHECK(cudaMemcpy( $result_elements$, recvbuff, sizeof($result_elements$), cudaMemcpyDeviceToHost));</p>
+<pre><code>// 预期 $result_elements$[0] = 0 + 1 + 2 + 3 = 6
+// 预期 $result_elements$[1] = 1 + 2 + 3 + 4 = 10
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="for (size_t i = 0; i   len; i++)"></span><br>    {<br><span class="math-tex math-display" data-display="1" data-tex="printf(&quot;Device %d correctly received sum: %.0f\n&quot;, comm_rank, result_elements[i]);"></span><br>    }<br> }<br>结果日志：</p>
+<h1 id="GPU0"><a href="#GPU0" class="headerlink" title="GPU0"></a>GPU0</h1><p>Collective operation completed on rank 0<br>Device 0 correctly received sum: 6<br>Device 0 correctly received sum: 10</p>
+<h1 id="GPU1"><a href="#GPU1" class="headerlink" title="GPU1"></a>GPU1</h1><p>Collective operation completed on rank 1<br>Device 1 correctly received sum: 6<br>Device 1 correctly received sum: 10</p>
+<h1 id="GPU2"><a href="#GPU2" class="headerlink" title="GPU2"></a>GPU2</h1><p>Collective operation completed on rank 2<br>Device 2 correctly received sum: 6<br>Device 2 correctly received sum: 10</p>
+<h1 id="GPU3"><a href="#GPU3" class="headerlink" title="GPU3"></a>GPU3</h1><p>Collective operation completed on rank 3<br>Device 3 correctly received sum: 6<br>Device 3 correctly received sum: 10<br>生成 NCCL 通信域唯一通信标识符从上面的代码中可以看到使用了函数：ncclGetUniqueId。原因是使用 NCCL 进行多 GPU 集合通信时，所有参与通信的进程必须属于同一个 NCCL 通信域。通信域定义了一个可以互相通信逻辑组，而创建这个通信组的第一步，就是需要创建一个共享的 Unique Id，作用类似：加群邀请码。</p>
+<p>NCCL 通过函数 ncclGetUniqueId 实现如下具体任务：</p>
+<ul>
+<li>寻找控制面通信接口</li>
+<li>生成加群唯一邀请码 Unique Id</li>
+<li>在控制面通信接口上进行连接监听</li>
+<li>等待其它 MPI 进程连接并协商，并以根 MPI 为中心进行信息传递寻找控制面通信接口获取控制面通信接口信息（只取一个），如果指定了环境变量，则获取与环境变量匹配的接口信息。</li>
+</ul>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> bootstrapNetInit() {<br>  if (bootstrapNetInitDone &#x3D;&#x3D; 0) {<br>      ……<br><span class="math-tex math-display" data-display="1" data-tex="const char* env = ncclGetEnv(&quot;NCCL_COMM_ID&quot;);"></span><br>      if (env) {<br>      ……<br>      } else {<br>        NCCLCHECK(ncclFindInterfaces(bootstrapNetIfName,  bootstrapNetIfAddr, MAX_IF_NAME_SIZE, 1,  nIfs));<br>        ……<br>      }<br>      ……<br>      ncclSocketToString( bootstrapNetIfAddr, line+strlen(line));<br>      INFO($NCCL_BOOTSTRAP$, “Bootstrap: Using%s”, line);<br>    }<br>  }<br>  return ncclSuccess;<br>}<br>有输出日志：</p>
+<p>findInterfaces:155 NCCL TRACE Found interface ens3:10.10.10.11 0<br>bootstrapNetInit:121 NCCL INFO Bootstrap: Using ens3:10.10.10.11 0   #此时还没有产生端口信息，端口为0<br>生成加群唯一邀请码 Unique Id生成加群唯一邀请码。唯一邀请码由随机数 magic，和上一步得到的通信接口信息拼接而成</p>
+<p>struct ncclBootstrapHandle {<br>  <span class="math-tex" data-display="0" data-tex="uint64_t"></span> magic;<br>  union ncclSocketAddress addr;<br>};</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> bootstrapGetUniqueId(struct ncclBootstrapHandle* handle) {</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="const char* env = ncclGetEnv(&quot;NCCL_COMM_ID&quot;);"></span><br>  if (env) {<br>    ……<br>  } else {<br>    NCCLCHECK(getRandomData( handle- magic, sizeof(handle- magic)));<br>    memcpy( handle- addr,  bootstrapNetIfAddr, sizeof(union ncclSocketAddress));<br>    NCCLCHECK(bootstrapCreateRoot(handle, false));<br>  }</p>
+<p>  return ncclSuccess;<br>}<br>在控制面通信接口上进行连接监听</p>
+<ul>
+<li><p>在控制面通信接口上进行监听，创建控制面协商引导线程</p>
+</li>
+<li><p>通过 ncclSocketInit&#x2F;ncclSocketListen 得到监听端口，开始在根 MPI 进程进行控制面协商连接监听<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> bootstrapCreateRoot(struct ncclBootstrapHandle* handle, bool idFromEnv) {</p>
+<p>……<br>NCCLCHECKGOTO(ncclSocketInit(listenSock,  handle- addr, handle- magic, ncclSocketTypeBootstrap, NULL, 0), ret, fail);<br>NCCLCHECKGOTO(ncclSocketListen(listenSock), ret, fail);<br>NCCLCHECKGOTO(ncclSocketGetAddr(listenSock,  handle- addr), ret, fail);</p>
+<p>args- listenSock &#x3D; listenSock;<br>args- magic &#x3D; handle- magic;<br>PTHREADCHECKGOTO(<span class="math-tex" data-display="0" data-tex="pthread_create"></span>( thread, NULL, bootstrapRoot, (void*)args), “<span class="math-tex" data-display="0" data-tex="pthread_create"></span>”, ret, fail);<br>ncclSetThreadName(thread, “NCCL BootstrapR”);<br>……</p>
+</li>
+</ul>
+<p>}<br>ncclSocketListen:421 NCCL TRACE Listening on socket 10.10.10.11 36241<br>等待其它 MPI 进程连接并协商，并以根 MPI 为中心进行信息传递控制面引导线程传递各个MPI进程的连接信息，为建立控制环逻辑拓扑打基础</p>
+<p>static void* bootstrapRoot(void* rargs) {<br>  ……<br>  &#x2F;* Receive addresses from all ranks *&#x2F;<br>  NCCLCHECKGOTO(ncclSocketInit( sock), res, out);<br>  NCCLCHECKGOTO(ncclSocketAccept( sock, listenSock), res, out);<br>  NCCLCHECKGOTO(socketRecv( sock,  info, sizeof(info)), res, out);<br>  NCCLCHECKGOTO(ncclSocketClose( sock), res, out);</p>
+<p>  ……<br>  do {<br>    ……<br>    &#x2F;* 如果当前节点的前驱已存在，MPI 引导线程将当前节点的连接信息发送给当前节点的前驱 *&#x2F;<br><span class="math-tex math-display" data-display="1" data-tex="int prev = (nroots   1) ? (localId - 1) : BOOTSTRAP_PID(localId - 1, nrecv);"></span><br>    if (prev  &#x3D; 0    prev   n2send    memcmp( zeroAddress,  rankAddressesRoot[prev], sizeof(union ncclSocketAddress)) !&#x3D; 0) {<br>      NCCLCHECKGOTO(rootSend( rankAddressesRoot[prev], magic,  info.connectInfo), res, out);<br>    } else {<br>      memcpy( rankInfo[localId],  info.connectInfo, sizeof(union ringConnectInfo));<br>    }</p>
+<pre><code>/* 如果当前节点的后继已存在，MPI 引导线程将已缓存的当前节点的后继信息发送给当前的连接节点 */
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="int next = BOOTSTRAP_PID(localId + 1, nrecv);"></span><br>    if (localId  &#x3D; 0    localId   n2send    memcmp( zeroInfo,  rankInfo[next], sizeof(union ringConnectInfo)) !&#x3D; 0) {<br>      NCCLCHECKGOTO(rootSend( info.listenRootAddress, magic,  rankInfo[next]), res, out);<br>    } else {<br>      memcpy(rankAddressesRoot + localId,  info.listenRootAddress, sizeof(union ncclSocketAddress));<br>    }<br>    ++c;<br>    TRACE($NCCL_BOOTSTRAP$, “Received connect from rank %d total %d&#x2F;%d”, info.rank, c, nrecv);<br>  } while (c   nrecv);<br>  ……<br>}<br>通过 MPI 控制面引导线程的信息中继，参加通信的各个 MPI 进程都能知道自己的后继者是谁，为整个控制面的信息流转打基础。</p>
+<p>MPI 根进程将 Unique Id 通过 <span class="math-tex" data-display="0" data-tex="MPI_Bcast"></span> 传递给所有 MPI 进程，里面包含了 MPI 根进程的 magic，IP，port 信息，用作其它 MPI 进程加群的唯一票据。</p>
+<p><span class="math-tex" data-display="0" data-tex="MPI_Bcast"></span>( <span class="math-tex" data-display="0" data-tex="nccl_id"></span>, NCCL_UNIQUE_ID_BYTES, <span class="math-tex" data-display="0" data-tex="MPI_CHAR"></span>, 0, MPI_COMM_WORLD);<br>通过 <span class="math-tex" data-display="0" data-tex="MPI_Bcast"></span>，所有 rank 上有 unique ID 接收日志：</p>
+<h1 id="rank-0"><a href="#rank-0" class="headerlink" title="rank 0"></a>rank 0</h1><p>Rank 0 received NCCL unique ID</p>
+<h1 id="rank-1"><a href="#rank-1" class="headerlink" title="rank 1"></a>rank 1</h1><p>Rank 1 received NCCL unique ID</p>
+<h1 id="rank-2"><a href="#rank-2" class="headerlink" title="rank 2"></a>rank 2</h1><p>Rank 2 received NCCL unique ID</p>
+<h1 id="rank-3"><a href="#rank-3" class="headerlink" title="rank 3"></a>rank 3</h1><p>Rank 3 received NCCL unique ID<br>以上过程，可总结为如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/efbf851450_v2-5eaf7f51d5e0d8de89abf343c3decdf9_1440w.jpg" alt="图片"><br>NCCL初始化这里开始陆续讲解 NCCL 初始化相关流程。</p>
+<p>NCCL 通过函数 ncclCommInitRank 实现 NCCL 相关初始化和众多计算逻辑，主要包含如下工作：</p>
+<ul>
+<li>网络插件初始化。主要涉及 InfiniBand，或者基于 TCP&#x2F;IP 的 Socket 网络插件的选择。</li>
+<li>NCCL 控制环的建立。主要涉及 Unique Id 的产生和用途，以及所有 rank 组成控制面环形拓扑的相关流程。</li>
+<li>PCIe 设备发现。记录从 GPU&#x2F;NIC 出发，直至归属 CPU 这条物理 PCIe 链路上有哪些 PCIe 设备，并生成从 GPU&#x2F;NIC 至 CPU 链路的 PCIe XML 链路拓扑。</li>
+<li>PCIe 设备间建图。PCIe 设备之间的物理链路关系是事实存在的，但是 NCCL 需要将这些链路关系建立到自身的数据结构中，目的是后续 channel 的计算服务。</li>
+<li>PCIe 设备间最优可达路径计算。基于 PCIe 建图，NCCL 拥有 PCIe 设备间的连关系。在此基础上，NCCL 使用 BFS 算法，计算任意 PCIe 设备之间的最优可达路径，即跳数最少，带宽最大的可达路径。</li>
+<li>设备内部基于 Ring，Tree 通信算法的 channel 计算。在路径带宽允许的情况下，NCCL 会尽最大可能计算出同一种通信算法的更多通信通道，从而尽可能榨干硬件带宽资源。</li>
+<li>多机之间 Ring，Tree 通道的连接。在多机多卡之间，协商出最终可通信的逻辑算法拓扑。网络插件选择和初始化ncclNetInit 函数通过 initPluginLibsOnceFunc 实现插件选择。如果没有指定其它插件，NCCL 默认添加两个内部网络插件，分别是：IB（InfiniBand verbs） 和 Socket（TCP&#x2F;IP）。</li>
+</ul>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            commAlloc<br>                ncclNetInit(struct ncclComm* comm)<br><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclNetInit(struct ncclComm* comm) {<br>  ……<br>  std: <span class="math-tex" data-display="0" data-tex=":call_once(initPluginLibsOnceFlag, initPluginLibsOnceFunc);"></span><br>  ……<br>  for (int pluginIndex &#x3D; 0; pluginIndex   pluginCount; pluginIndex++) {</p>
+<pre><code>......
+if ((netPluginLibs[pluginIndex].ncclNetPluginState  = ncclNetPluginStateInitReady)
+       (!comm- config.netName || (strcasecmp(comm- config.netName, netPluginLibs[pluginIndex].ncclNet- name) == 0))) {
+  // plugin init must be done by all comms to setup the context, therefore we use &quot; =&quot;
+  NCCLCHECK(ncclNetPluginInit(comm,  netPluginLibs[pluginIndex]));
+
+  if (netPluginLibs[pluginIndex].ncclNetPluginState == ncclNetPluginStateEnabled) {
+    bool isAssigned = false;
+    NCCLCHECK(ncclNetPluginAssignToComm(comm, pluginIndex,  isAssigned));
+  }
+  ......
+}
+</code></pre>
+<p>  }<br>  ……<br>}<br>什么是 libibverbs？</p>
+<p>一个开源用户态库，支持多种 RDMA 硬件。这些 RDMA 硬件可以将相关能力通过 libibverbs 暴露出来，供上层的 NCCL 使用。</p>
+<p>NCCL 的 IB 插件是什么？</p>
+<p>IB 插件是 NCCL 内置的一个网络插件，可以理解为是对 libibverbs 相关 API 的再次封装。可以实现对 libibverbs 众多 API 的调用，从而最终操作底层的 InfiniBand &#x2F; RoCE 硬件。NCCL 通过 IB 插件调用这些 libibverbs API，可以在不同 GPU 之间实现 RDMA 的连接建立，以及利用 RDMA 进行数据收发等操作。</p>
+<p>static void initPluginLibsOnceFunc() {<br>  ……<br>  &#x2F;&#x2F; Add 2 internal ib and socket plugins<br>  netPluginLibs[pluginCounter].ncclNet &#x3D;  ncclNetIb;<br>  netPluginLibs[pluginCounter].ncclNetPluginState &#x3D; ncclNetPluginStateInitReady;<br>  ++pluginCounter;</p>
+<p>  netPluginLibs[pluginCounter].ncclNet &#x3D;  ncclNetSocket;<br>  netPluginLibs[pluginCounter++].ncclNetPluginState &#x3D; ncclNetPluginStateInitReady;<br>  ……<br>}<br>ncclNetInit 函数通过 ncclNetPluginInit 实现插件初始化。通过调用：ncclNet- init 即 ncclIbInit 最终实现 IB 插件初始化。</p>
+<p>static <span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclNetPluginInit(struct ncclComm* comm, <span class="math-tex" data-display="0" data-tex="netPluginLib_t"></span>* pluginLib) {<br>  ……<br>  if (pluginLib- ncclNetPluginState  &#x3D; ncclNetPluginStateInitReady    pluginLib- ncclNet) {<br><span class="math-tex math-display" data-display="1" data-tex="ncclNetCommConfig_t commConfig = {};"></span><br><span class="math-tex math-display" data-display="1" data-tex="commConfig.trafficClass = comm- config.trafficClass == NCCL_CONFIG_UNDEF_INT ? NCCL_NET_TRAFFIC_CLASS_UNDEF : comm- config.trafficClass;"></span><br>    if (pluginLib- ncclNet- init( comm- netContext, comm- commHash,  commConfig, ncclDebugLog, ncclProfilerCallback) !&#x3D; ncclSuccess) goto fail;<br>  }<br>  ……<br>}<br>其中 IB 插件有如下函数定义：</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="ncclNet_t ncclNetIb = {"></span><br>  “IB”,<br>  ncclIbInit,<br>  ncclIbDevices,<br>  ncclIbGetProperties,<br>  ncclIbListen,<br>  ncclIbConnect,<br>  ncclIbAccept,<br>  ncclIbRegMr,<br>  ncclIbRegMrDmaBuf,<br>  ncclIbDeregMr,<br>  ncclIbIsend,<br>  ncclIbIrecv,<br>  ncclIbIflush,<br>  ncclIbTest,<br>  ncclIbCloseSend,<br>  ncclIbCloseRecv,<br>  ncclIbCloseListen,<br>  NULL &#x2F;* getDeviceMr <em>&#x2F;,<br>  NULL &#x2F;</em> irecvConsumed *&#x2F;,<br>  ncclIbMakeVDevice,<br>  ncclIbFinalize,<br>  ncclIbSetNetAttr,<br>};<br>通过 IB 插件定义的上述函数，NCCL 可以实现有关 RDMA 的一系列操作。</p>
+<p>设备初始化和信息获取</p>
+<p>函数作用说明”IB”插件名称用于日志和 <span class="math-tex" data-display="0" data-tex="NCCL_NET"></span>&#x3D;IB 匹配ncclIbInit全局初始化初始化 IB 插件一次（如加载驱动、枚举设备、创建上下文）。只在第一个 comm 初始化时调用。ncclIbDevices返回可用设备数返回本机支持的 IB&#x2F;RoCE 设备数量（如 2 个 <span class="math-tex" data-display="0" data-tex="mlx5_0"></span>&#x2F;1）。ncclIbGetProperties获取设备属性查询某个设备的详细信息：<br>• 带宽（speed）<br>• 端口状态<br>• 是否支持 GDR（GPUDirect RDMA）<br>• PCIe 路径（用于 NUMA 亲和性）连接建立</p>
+<p>函数作用说明ncclIbListen监听连接在指定设备上创建一个监听 socket（实际是创建 QP 并进入 INIT&#x2F;SQD 状态），等待对端连接。用于 bootstrap 阶段 root 节点。ncclIbConnect主动连接客户端调用，向对端的 listen 地址发起连接（QP 状态迁移 + 交换 QP 信息）。ncclIbAccept接受连接服务端在收到 connect 请求后，完成连接建立（最终 QP 进入 RTS 状态）。内存注册和数据传输</p>
+<p>函数作用说明ncclIbRegMr注册内存区域 (Memory Registration)将一段 CPU&#x2F;GPU 内存注册到 IB 网卡，使其可被 RDMA 操作（关键！RDMA 必须先注册内存）。ncclIbRegMrDmaBuf注册 DMA-BUF 内存用于 Linux DMA-BUF 框架（如 GPU 显存通过 dmabuf 导出），支持更现代的 GDR 注册方式。ncclIbDeregMr注销内存释放之前注册的内存区域。ncclIbIsend异步发送发起一个 RDMA Write 或 Send 操作（非阻塞），返回请求句柄。ncclIbIrecv异步接收发起一个 RDMA Read 或 Recv 操作（非阻塞）。资源清理相关</p>
+<p>函数作用说明ncclIbIflush刷新写操作（可选）确保之前的写操作对远程端可见（某些硬件需要显式 flush）。IB 通常不需要，故可能为空或空操作。ncclIbTest检查操作是否完成查询 Isend&#x2F;Irecv 返回的请求是否已完成（轮询 CQ 完成队列）。ncclIbCloseSend关闭发送端释放与发送相关的资源（如 QP、CQ）。ncclIbCloseRecv关闭接收端释放接收资源。ncclIbCloseListen关闭监听端释放 listen 创建的 QP。NCCL 成功初始化 IB 插件后，会将 IB 绑定到当前通信域结构体：comm</p>
+<p>static <span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclNetPluginAssignToComm(struct ncclComm* comm, int pluginIndex, bool* isAssigned) {<br>  ……<br>  if (netPluginLibs[pluginIndex].ncclNetPluginState  &#x3D; ncclNetPluginStateEnabled) {<br>    comm- ncclNet &#x3D; netPluginLibs[pluginIndex].ncclNet;<br>    INFO($NCCL_INIT$|$NCCL_NET$, “Assigned NET plugin %s to comm”, netPluginLibs[pluginIndex].ncclNet- name);<br>  ……<br>}<br>上述逻辑对应如下日志：</p>
+<p>ncclIbInitDevices: <span class="math-tex" data-display="0" data-tex="702 NCCL INFO NCCL_IB_HCA set to mlx5_0,mlx5_1"></span><br>3045.094624 ncclIbInitDevices: <span class="math-tex" data-display="0" data-tex="758 NCCL TRACE NET/IB: Device mlx5_0 does not support Data Direct DMA."></span><br><span class="math-tex math-display" data-display="1" data-tex="ncclIbInitDevices:801 NCCL INFO NET/IB: [0] mlx5_0:uverbs0:1/RoCE provider=Mlx5 speed=25000 context=0x5f2592e8ef00 pciPath=/sys/devices/pci0000:00/0000:00:00.0 ar=0"></span><br><span class="math-tex math-display" data-display="1" data-tex="ncclIbMakeVDeviceInternal:649 NCCL INFO NET/IB : Made virtual device [0] name=mlx5_0 speed=25000 ndevs=1"></span><br>3048.209479 ncclIbInitDevices: <span class="math-tex" data-display="0" data-tex="758 NCCL TRACE NET/IB: Device mlx5_1 does not support Data Direct DMA."></span><br><span class="math-tex math-display" data-display="1" data-tex="ncclIbInitDevices:801 NCCL INFO NET/IB: [1] mlx5_1:uverbs1:1/RoCE provider=Mlx5 speed=25000 context=0x5f2592ed05d0 pciPath=/sys/devices/pci0000:00/0000:00:00.0 ar=0"></span><br><span class="math-tex math-display" data-display="1" data-tex="ncclIbMakeVDeviceInternal:649 NCCL INFO NET/IB : Made virtual device [1] name=mlx5_1 speed=25000 ndevs=1"></span><br>ncclIbInitDevices: <span class="math-tex" data-display="0" data-tex="839 NCCL INFO NET/IB : Using [0]mlx5_0:1/RoCE [1]mlx5_1:1/RoCE [RO]; OOB ens3:10.10.10.11 0"></span><br>ncclNetPluginInit:187 NCCL INFO Initialized NET plugin IB<br>commAlloc:428 NCCL INFO Using network IB<br>控制环形拓扑的建立NCCL 使用 bootstrapInit 实现控制环形拓扑的协商和建立。</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            bootstrapInit(int nHandles, void* handles, struct ncclComm* comm)<br>在 NCCL 控制环初始化阶段：</p>
+<ul>
+<li><p>每个 MPI 进程创建一个 TCP 监听 socket1，这个 socket 只允许邻居节点的连接，并交换必要的连接信息</p>
+</li>
+<li><p>每个 MPI 进程创建第二个 TCP 监听 socket2，这个 socket 只允许 MPI 根进程的连接，用于传递 MPI 邻居信息</p>
+</li>
+<li><p>每个 MPI 进程分别向 root MPI 进程发送自身的连接信息（root 节点通过校验 UniqueId（其实就是 UniqueId 里面的 magic），来决定是否接受连接）</p>
+</li>
+<li><p>通过 MPI root 进程的 bootstrapRoot 函数逻辑，每个 MPI 进程分别从 root MPI 进程获得自己的后继节点信息（MPI root 进程通过连接每个 MPI 进程的 socket2 发送）</p>
+</li>
+<li><p>每个 MPI 进程向自己的后继节点发起主动连接（指向后继节点的socket1），并接受自己前驱节点的连接。到此，每个 rank 已经和下一个 rank 建立了直接连接，形成一个控制逻辑环</p>
+</li>
+<li><p>每个 MPI 进程分别再创建 3 个监听 socket，分别是：peerProxyAddresses，peerProxyAddressesUDS，和 peerP2pAddresses</p>
+</li>
+<li><p>peerProxyAddresses。NCCL 使用 代理线程（proxy thread） 来处理一些异步或需要 CPU 参与的任务，例如：  </p>
+</li>
+<li><p>注册&#x2F;注销 GPU 内存（尤其在 IB&#x2F;RDMA 场景）</p>
+</li>
+<li><p>处理共享内存（shm）或 CUDA IPC</p>
+</li>
+<li><p>管理连接生命周期</p>
+</li>
+<li><p>每个 rank 启动时会创建一个 本地 proxy 服务线程，并监听一个 TCP 端口</p>
+</li>
+<li><p>其他 rank 若需请求该 rank 的 proxy 服务（如 “请帮我注册这块 GPU 内存”），就连接到 socket：peerProxyAddresses</p>
+</li>
+<li><p>peerProxyAddressesUDS。当多个 rank 运行在 同一台机器时，可以通过：peerProxyAddressesUDS，来加速通信</p>
+</li>
+<li><p>peerP2pAddresses。用于 rank 之间建立直接的点对点（P2P）连接，实现任意两个 rank 能直接通信。例如：ncclSend &#x2F; ncclRecv（点对点通信 API）</p>
+</li>
+<li><p>每个 MPI 进程通过 AllGather 算法，在建立的控制环形拓扑上广播交换 3 个socket：peerProxyAddresses，peerProxyAddressesUDS，和 peerP2pAddresses 的地址信息，使得每个 rank 上都知道其它任意 rank 的 3 个 socket 通信地址<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> bootstrapInit(int nHandles, void* handles, struct ncclComm* comm) {<br>······<br>} else {<br>  &#x2F;&#x2F; create socket for ring neightbor to contact mee<br>  NCCLCHECK(createListenSocket(comm, comm- magic,  $STATE_LISTEN$(state, socket),  info.connectInfo.addr, ncclSocketTypeBootstrap));<br>}<br>&#x2F;&#x2F; Create socket for root to contact me using the root’s magic<br>NCCLCHECK(createListenSocket(comm, <span class="math-tex" data-display="0" data-tex="BOOTSTRAP_HANDLE"></span>(handles, <span class="math-tex" data-display="0" data-tex="curr_root"></span>)- magic,  listenSockRoot,  info.listenRootAddress, ncclSocketTypeBootstrap));</p>
+<p>······<br>NCCLCHECK(sendToRoot(<span class="math-tex" data-display="0" data-tex="BOOTSTRAP_HANDLE"></span>(handles, <span class="math-tex" data-display="0" data-tex="curr_root"></span>), comm,  info));</p>
+<p>&#x2F;&#x2F; get info on my “next” rank in the bootstrap ring from root<br>NCCLCHECK(ncclSocketInit( sock));<br>NCCLCHECK(ncclSocketAccept( sock,  listenSockRoot));<br>NCCLCHECK(socketRecv( sock,  nextPeer, sizeof(nextPeer)));</p>
+<p>······<br>&#x2F;&#x2F; accept and connect the ring network<br>NCCLCHECK(socketRingConnect( nextPeer.addr,  <span class="math-tex" data-display="0" data-tex="STATE_RING"></span>(state, socket.send),  <span class="math-tex" data-display="0" data-tex="STATE_LISTEN"></span>(state, socket),  <span class="math-tex" data-display="0" data-tex="STATE_RING"></span>(state, socket.recv), comm- magic, state- abortFlag));</p>
+<p>······<br>&#x2F;&#x2F; AllGather all listen handlers<br>&#x2F;&#x2F; in case of failure, those resources will be free’d when calling bootstrapDestroy, so we can return immediatly<br>NCCLCHECK(ncclCalloc( state- peerProxyAddresses, nranks));<br>NCCLCHECKGOTO(createListenSocket(comm, comm- magic, proxySocket, state- peerProxyAddresses + rank, ncclSocketTypeProxy), result, fail);</p>
+<p>NCCLCHECKGOTO(ncclCalloc( state- peerProxyAddressesUDS, nranks), result, fail);<br>NCCLCHECKGOTO(getUDS(state- peerProxyAddressesUDS + rank), result, fail);</p>
+<p>&#x2F;&#x2F; Create the service proxy and get the UDS<br>NCCLCHECKGOTO(ncclProxyInit(comm, proxySocket, state- peerProxyAddresses, state- peerProxyAddressesUDS), result, fail);</p>
+<p>&#x2F;&#x2F; create a socket for others to reach out (P2P)<br>union ncclSocketAddress peerSocketAddress;<br>NCCLCHECKGOTO(createListenSocket(comm, comm- magic,  <span class="math-tex" data-display="0" data-tex="STATE_LISTEN"></span>(state, peerSocket),  peerSocketAddress, ncclSocketTypeBootstrap), result, fail);<br>NCCLCHECKGOTO(ncclCalloc( state- peerP2pAddresses, nranks), result, fail);<br>memcpy(state- peerP2pAddresses + rank,  peerSocketAddress, sizeof(union ncclSocketAddress));</p>
+<p>NCCLCHECKGOTO(ringAllInfo(comm, state, state- peerP2pAddresses, state- peerProxyAddresses, state- peerProxyAddressesUDS, rasRanks), result, fail);<br>······</p>
+</li>
+</ul>
+<p>}<br>上述逻辑在 rank0 中对应如下日志：</p>
+<p>bootstrapInit:656 NCCL TRACE rank 0 nranks 4<br>ncclSocketListen:421 NCCL TRACE Listening on socket 10.10.10.11 60473<br>ncclSocketListen:421 NCCL TRACE Listening on socket 10.10.10.11 53543 </p>
+<p>ncclSocketConnect:718 NCCL TRACE Connecting to socket 10.10.10.11 57865<br>ncclSocketConnect:718 NCCL TRACE Connecting to socket 10.10.10.11 59361 </p>
+<p>ncclSocketListen:421 NCCL TRACE Listening on socket 10.10.10.11 35707<br>ncclSocketListen:421 NCCL TRACE Listening on socket 10.10.10.11 55235<br>ncclIpcSocketInit:51 NCCL TRACE UDS: Creating socket &#x2F;tmp&#x2F;nccl-socket-0-c5b60c2e5e7a9a0c</p>
+<p>bootstrapAllGather:1074 NCCL TRACE rank 0 nranks 4 size 120 - AllGather<br>socketRingAllGather:1032 NCCL TRACE socketRingAllGather started: rank&#x3D;0 nranks&#x3D;4<br>socketRingAllGather:1034 NCCL TRACE bidirectional bootstrap: totalSteps&#x3D;2<br>socketRingAllGather:1064 NCCL TRACE socketRingAllGather first message in 0.000115 (1.039933 MB&#x2F;sec), rest in 0.000017 (21.719457 MB&#x2F;sec)<br>bootstrapAllGather:1085 NCCL TRACE bootstrapAllGather for 120 B done in 0.000141 sec: 3.404569 MB&#x2F;sec<br>bootstrapAllGather:1086 NCCL TRACE rank 0 nranks 4 size 120 - AllGather DONE<br>bootstrapInit:776 NCCL TRACE rank 0 nranks 4 - DONE<br>以上过程，可总结为如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/5ed2bacd07_v2-6f38d443f2361f13ddf19b6a574a771f_1440w.jpg" alt="图片"><br>NCCL传输层初始化NCCL 使用 initTransportsRank 实现传输层初始化。</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank(struct ncclComm* comm, struct ncclComm* parent, $uint64_t$ timers[TIMERS_INIT_COUNT])<br>控制通道交换邻居信息交换信息有如下定义，例如 NCCL 版本，主机唯一标识：hostHash，GPU 计算能力：cudaCompCap，等等</p>
+<p>struct ncclPeerInfo {<br>  int rank;<br>  int cudaDev;<br>  int nvmlDev;<br>  int gdrSupport;<br>  <span class="math-tex" data-display="0" data-tex="uint64_t"></span> hostHash;<br>  <span class="math-tex" data-display="0" data-tex="uint64_t"></span> pidHash;<br>  <span class="math-tex" data-display="0" data-tex="dev_t"></span> shmDev;<br>  <span class="math-tex" data-display="0" data-tex="int64_t"></span> busId;<br>  struct ncclComm* comm;<br>  int cudaCompCap;<br>  <span class="math-tex" data-display="0" data-tex="size_t"></span> totalGlobalMem;</p>
+<p>  &#x2F;&#x2F; MNNVL support<br>  <span class="math-tex" data-display="0" data-tex="nvmlGpuFabricInfoV_t"></span> fabricInfo;<br>  int cuMemSupport;<br>  int version;<br>};<br>通过算法：AllGather，在控制环广播。最终每个 rank 都将包含全局邻居信息</p>
+<p>NCCLCHECKGOTO(ncclCalloc( comm- peerInfo, nranks+1), ret, fail); &#x2F;&#x2F; Extra rank to represent CollNet root<br>  NCCLCHECKGOTO(fillInfo(comm, comm- peerInfo+rank, comm- commHash), ret, fail);<br>  NCCLCHECKGOTO(bootstrapAllGather(comm- bootstrap, comm- peerInfo, sizeof(struct ncclPeerInfo)), ret, fail);<br>版本一致性校验与全局属性推导做一些基础检查：</p>
+<ul>
+<li><p>NCCL 版本一致性检查，只有全局版本一致，才允许继续协商</p>
+</li>
+<li><p>根据每个 rank 的 hostHash 值，推导物理机节点数</p>
+</li>
+<li><p>GPU 绑定重复检测。同一物理机上，不能有两个 rank 绑定到同一个 GPU，只能是一个 rank 绑定一个 GPUfor (int i &#x3D; 0; i   nranks; i++) {</p>
+<p>  if (comm- peerInfo[i].version !&#x3D; comm- peerInfo[rank].version) {<br>……<br>goto fail;<br>  }</p>
+<p>  if (comm- peerInfo[i].hostHash !&#x3D; comm- peerInfo[rank].hostHash)<br>nNodes++;<br>  if ((i !&#x3D; rank)    (comm- peerInfo[i].hostHash &#x3D;&#x3D; comm- peerInfo[rank].hostHash)    (comm- peerInfo[i].busId &#x3D;&#x3D; comm- peerInfo[rank].busId)) {<br>……<br>goto fail;<br>  }<br>}</p>
+</li>
+</ul>
+<p>同进程rank计算NCCL 支持多种运行模式，例如：一个进程绑定一个 GPU（One Rank Per Process（ORPP））；一个进程绑定多个 GPU（Single Process Multiple Ranks（SPMR））；一个进程通过多线程绑定多个 GPU 等模式。MPI &#x2F; PyTorch DDP &#x2F; DeepSpeed 等分布式深度学习框架通常使用一个进程绑定一个 GPU，即 1 process  -  1 rank  -  1 GPU 的模式。</p>
+<p>但是如果不是 ORPP 模式，则需要涉及如下代码逻辑，推导多个 rank 与对应进程的关系。 非 ORPP 模式的一些优势：</p>
+<ul>
+<li><p>共享虚拟地址空间（可直接访问彼此的 CPU 内存）</p>
+</li>
+<li><p>同进程的 rank，集合通信使用的 ring &#x2F; tree 拓扑会优先使用 Shared Memory (SHM) 或 GPU direct（P2P）进行高效通信</p>
+</li>
+<li><p>只有跨节点时才会使用 IB &#x2F; ROCE 通信do {<br>  &#x2F;&#x2F; Compute intra-process ranks<br>  int intraProcRank0 &#x3D; -1, intraProcRank &#x3D; -1, intraProcRanks &#x3D; 0;</p>
+<p>  comm- nvlsRegSupport &#x3D; 1;<br>  for (int i &#x3D; 0; i   nranks; i++) {</p>
+<pre><code>if ((comm- peerInfo[i].hostHash == comm- peerInfo[rank].hostHash)   
+    (comm- peerInfo[i].pidHash == comm- peerInfo[rank].pidHash)) {
+  // Rank is in same process
+  if (intraProcRanks == 0)
+    intraProcRank0 = i;
+
+  if (i == rank) 
+    intraProcRank = intraProcRanks;
+
+  intraProcRanks++;
+
+  if (intraProcRank0 == rank    rank != i) {
+    comm- peerInfo[i].comm- intraNext = comm- intraNext;
+    comm- intraNext = comm- peerInfo[i].comm;
+  }
+}
+</code></pre>
+<p>  }</p>
+<p>  comm- intraComm0 &#x3D; comm0;<br>  comm- intraRank &#x3D; intraProcRank;    &#x2F;&#x2F; 当前 rank 在同进程中的序号（0,1,2…）<br>  comm- intraRanks &#x3D; intraProcRanks;  &#x2F;&#x2F; 同进程中的总 rank 数</p>
+<p>} while(0);</p>
+</li>
+</ul>
+<p>NCCL推导PCIe设备链路拓扑目的是先构建一个有层次关系的全局 XML 拓扑，里面记录了 NCCL 需要使用的硬件信息。</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank<br>                ncclTopoGetSystem<br>                    <code>ncclTopoFillGpu(struct ncclXml* xml, const char* busId, struct ncclXmlNode** gpuNode)</code></p>
+<p>NCCL 使用函数 ncclTopoGetSystem 构建一个描述整机关键硬件拓扑的 XML 树，拓扑将用于后续 NCCL 通信路径的构造。XML 拓扑将包含如下信息：</p>
+<ul>
+<li><p>所有 GPU</p>
+</li>
+<li><p>所有 NIC</p>
+</li>
+<li><p>CPU 归属的 NUMA 节点</p>
+</li>
+<li><p>体现 PCIe 设备之间的层级结构PCIe 基础介绍</p>
+</li>
+<li><p>每个 CPU 都有自己直连的 Root Complex（简称 RC），RC 会帮助 CPU 和其他组件通信，比如 CPU 和内存，CPU 和 PCIe 系统</p>
+</li>
+<li><p>PCIe Switch 的作用是扩展 PCIe 端口，下游可以连接 PCIe 设备或者其它 PCIe Switch，上游来的请求将被 PCIe Switch 转发，PCIe 设备可以连在 RC，也可以连在 PCIe Switch<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/4e0e4b5b1f_v2-52088773c0cb5b5dc27975ff77cb0a54_1440w.jpg" alt="图片"><br>假设有如下 PCIe 信息：</p>
+</li>
+</ul>
+<p>$ lspci -tv<br>-+-[0000:ff]-+-00.0  Intel Corporation Device 324c<br> |           +-00.1  Intel Corporation Device 324c<br> +-[0000:f2]-+-00.0  Intel Corporation Ice Lake Memory Map&#x2F;VT-d<br> |           +-00.1  Intel Corporation Ice Lake Mesh 2 PCIe<br> +-[0000:d0]-+-00.0  Intel Corporation Ice Lake Memory Map&#x2F;VT-d<br> |           +-00.1  Intel Corporation Ice Lake Mesh 2 PCIe<br> |           +-00.2  Intel Corporation Ice Lake RAS<br> |           +-00.4  Intel Corporation Device 0b23<br> |           -01.0-[d1-d9]—-00.0-[d2-d9]–+-00.0-[d3]—-00.0  NVIDIA Corporation AD102GL [L20]<br> |                                           +-01.0-[d4]—-00.0  NVIDIA Corporation AD102GL [L20]<br> |                                           +-02.0-[d5]—-00.0  NVIDIA Corporation AD102GL [L20]<br> |                                           +-03.0-[d6]—-00.0  NVIDIA Corporation AD102GL [L20]<br> |                                           +-04.0-[d7]—-00.0  Broadcom &#x2F; LSI Virtual PCIe Placeholder Endpoint<br> |                                           +-05.0-[d8]—-00.0  Broadcom &#x2F; LSI Virtual PCIe Placeholder Endpoint<br> |                                           -1f.0-[d9]—-00.0  Broadcom &#x2F; LSI PCIe Switch management endpoint<br> +-[0000:95]-+-00.0  Intel Corporation Ice Lake Memory Map&#x2F;VT-d<br> |           +-00.1  Intel Corporation Ice Lake Mesh 2 PCIe<br> |           +-00.2  Intel Corporation Ice Lake RAS<br> |           +-00.4  Intel Corporation Device 0b23<br> |           -01.0-[96]–+-00.0  Mellanox Technologies MT27800 Family [ConnectX-5]<br> |                        -00.1  Mellanox Technologies MT27800 Family [ConnectX-5]<br>GPU 的完整链路信息如下：</p>
+<p>0000:d3:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:d0&#x2F;0000:d0:01.0&#x2F;0000:d1:00.0&#x2F;0000:d2:00.0&#x2F;0000:d3:00.0<br>0000:d4:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:d0&#x2F;0000:d0:01.0&#x2F;0000:d1:00.0&#x2F;0000:d2:01.0&#x2F;0000:d4:00.0<br>0000:d5:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:d0&#x2F;0000:d0:01.0&#x2F;0000:d1:00.0&#x2F;0000:d2:02.0&#x2F;0000:d5:00.0<br>0000:d6:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:d0&#x2F;0000:d0:01.0&#x2F;0000:d1:00.0&#x2F;0000:d2:03.0&#x2F;0000:d6:00.0<br>NIC 的完整链路信息如下：</p>
+<p>0000:96:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:95&#x2F;0000:95:01.0&#x2F;0000:96:00.0<br>0000:96:00.1 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:95&#x2F;0000:95:01.0&#x2F;0000:96:00.1<br>得到信息：</p>
+<ul>
+<li>四个 GPU 都在相同 Root Complex：pci0000:d0 下面</li>
+<li>0000:d0:01.0 为 Root Complex 的 PCIe Root Port</li>
+<li>0000:d1:00.0 &#x2F; 0000:d2:01.0 为某个 PCIe Switch 的上游端口和下游端口</li>
+<li>0000:d3:00.0，0000:d4:00.0，0000:d5:00.0，0000:d6:00.0 四个 GPU 分别挂接在上游的 PCIe Switch 上拓扑结构可表示为：CPU → Root Complex → Root Port → PCIe Switch Upstream → PCIe Switch Downstream → GPU。</li>
+</ul>
+<p>NCCL 让每个 rank 分别从自身绑定的 GPU 开始，通过 PCIe 路径逐步向上逆向推导，从而获得自身 GPU 在整个 PCIe 链路上的路径信息，每个 rank 只探测自身的 PCIe 链路信息。</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoFillGpu(struct ncclXml* xml, const char* busId, struct ncclXmlNode gpuNode) {<br>  ……<br>  &#x2F;&#x2F; 向 xml 中添加当前 GPU node<br>  NCCLCHECK(ncclTopoGetPciNode(xml, busId,  node));</p>
+<p>  ……<br>  &#x2F;&#x2F; 当前 GPU PCIe 链路信息推导<br>  NCCLCHECK(ncclTopoGetXmlFromSys(node, xml));<br>  ……<br>}<br>其中，ncclTopoGetXmlFromSys 的实现可简略为：</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoGetXmlFromSys(struct ncclXmlNode* pciNode, struct ncclXml* xml) {<br>  ……<br>  NCCLCHECKNOWARN(xmlGetAttrIndex(pciNode, “vendor”,  index), <span class="math-tex" data-display="0" data-tex="NCCL_GRAPH"></span>);<br>  if (index &#x3D;&#x3D; -1) {<br>    if (path) NOWARN(ncclTopoSetAttrFromSys(pciNode, path, “vendor”, “vendor”), $NCCL_GRAPH$);<br>  }</p>
+<p>  ……<br>  struct ncclXmlNode* parent &#x3D; pciNode- parent;<br>  if (parent &#x3D;&#x3D; NULL) {<br>    if (path) {<br>      &#x2F;&#x2F; Save that for later in case next step is a CPU<br>      NCCLCHECK(ncclTopoGetStrFromSys(path, “$numa_node$”, numaIdStr));<br>      ……<br>      &#x2F;&#x2F; Go up one level in the PCI tree. Rewind two “&#x2F;“ and follow the upper PCI<br>      &#x2F;&#x2F; switch, or stop if we reach a CPU root complex.<br>      for (parentOffset &#x3D; strlen(path)-1; parentOffset 0; parentOffset–) {<br>        if (path[parentOffset] &#x3D;&#x3D; ‘&#x2F;‘) {<br>          slashCount++;<br>          path[parentOffset] &#x3D; ‘\0’;<br>          int start &#x3D; parentOffset - 1;<br>          while (start 0    path[start] !&#x3D; ‘&#x2F;‘) start–;<br>          &#x2F;&#x2F; Check whether the parent path looks like “BBBB:BB:DD.F” or not.<br>          if (checkBDFFormat(path+start+1) &#x3D;&#x3D; 0) {<br>            &#x2F;&#x2F; This a CPU root complex. Create a CPU tag and stop there.<br>            struct ncclXmlNode* topNode;<br>            NCCLCHECK(xmlFindTag(xml, “system”,  topNode));<br>            NCCLCHECK(xmlGetSubKv(topNode, “cpu”,  parent, “numaid”, numaIdStr));<br>            ……<br>            }<br>          } else if (slashCount &#x3D;&#x3D; 2) {<br>            &#x2F;&#x2F; Continue on the upper PCI switch<br>            for (int i &#x3D; strlen(path)-1; i 0; i–) {<br>              if (path[i] &#x3D;&#x3D; ‘&#x2F;‘) {<br>                NCCLCHECK(xmlFindTagKv(xml, “pci”,  parent, “busid”, path+i+1));<br>                ……<br>              }<br>            }<br>          }<br>        }<br>        ……<br>      }<br>    } else {<br>      ……<br>    }<br>    pciNode- parent &#x3D; parent;</p>
+<p>  ……<br>  if (strcmp(parent- name, “pci”) &#x3D;&#x3D; 0) {<br>    NCCLCHECK(ncclTopoGetXmlFromSys(parent, xml));<br>  } else if (strcmp(parent- name, “cpu”) &#x3D;&#x3D; 0) {<br>    NCCLCHECK(ncclTopoGetXmlFromCpu(parent, xml));<br>  }<br>  ……<br>}<br>算法思想为：逐步向上逆向推导，从而获得 GPU 在整个 PCIe 链路上的硬件信息。算法总结如下：</p>
+<ul>
+<li><p>先获取当前 rank 绑定的 GPU Bus ID，在 xml 中添加一个 pci 节点</p>
+</li>
+<li><p>调用：ncclTopoGetXmlFromSys，实现向上逐级推导。获取当前 GPU 的父节点，即通过 GPU 的 PCIe Path 推导，得到 GPU：0000:d3:00.0 的父节点为 0000:d2:00.0</p>
+</li>
+<li><p>PCIe Switch 有上游和下游端口。因此，推导至 PCIe Switch 的上游端口 Bus ID：0000:d1:00.0。判断该 Bus ID 不是 CPU root complex，此时 slashCount &#x3D; 2，因此将该 ID 作为一个 pci 节点，并添加到 xml 中</p>
+</li>
+<li><p>递归调用：ncclTopoGetXmlFromSys，从 PCIe Switch 上游端口 Bus ID：0000:d1:00.0 再次向上推导，重复上面的步骤，推导至 Bus ID：pci0000:d0，发现是一个 CPU root complex，向 xml 中添加该 CPU 节点，并填充 CPU 相关信息，例如 numaid， arch等。</p>
+</li>
+<li><p>最后填充 当前 GPU 相关信息，例如 rank ID，sm，gdr 等信息<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoFillGpu(struct ncclXml* xml, const char* busId, struct ncclXmlNode gpuNode) {<br>……<br>&#x2F;&#x2F; 向 xml 中添加当前 GPU 相关信息<br>NCCLCHECK(ncclTopoGetXmlFromGpu(node, nvmlDev, xml, gpuNode));<br>}<br>NIC 推导也类似 GPU 的推导过程。但是 NIC 是系统级资源，并不绑定某个 rank，每个 rank 都会枚举自己可见的 NIC 资源。</p>
+</li>
+</ul>
+<p>由于每个 rank 只推导自己绑定的 GPU，全局视图需要汇总。因此需要通过 NCCL 控制通道在物理设备内部通过：bootstrapIntraNodeAllGather，实现 XML 信息融合和去重。经过汇总后，前面介绍的 PCIe 链路信息，可以构造出可视化的下列 xml 视图：</p>
+<p> system version&#x3D;”1”<br><span class="math-tex math-display" data-display="1" data-tex="cpu host_hash=&quot;0x3bd87a3604afa55d&quot; numaid=&quot;0&quot; arch=&quot;x86_64&quot; vendor=&quot;GenuineIntel&quot; familyid=&quot;6&quot; modelid=&quot;207&quot;"></span></p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d1:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16 GT/s&quot; link_width=&quot;16&quot;"></span></p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d3:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”0” sm&#x3D;”89” rank&#x3D;”0” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci<br>	<br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d4:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”1” sm&#x3D;”89” rank&#x3D;”1” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci </p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d5:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”2” sm&#x3D;”89” rank&#x3D;”2” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci </p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d6:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”3” sm&#x3D;”89” rank&#x3D;”3” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci </p>
+<pre><code> /pci 
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:96:00.0&quot; class=&quot;0x020000&quot; link_speed=&quot;16 GT/s&quot; link_width=&quot;16&quot;"></span><br>       nic<br><span class="math-tex math-display" data-display="1" data-tex="net name=&quot;mlx5_0&quot; dev=&quot;0&quot; latency=&quot;0&quot; speed=&quot;25000&quot; port=&quot;1&quot; guid=&quot;0x7f7afb0003797334&quot; maxconn=&quot;131072&quot; gdr=&quot;1&quot;/"></span><br>       &#x2F;nic<br>     &#x2F;pci<br>	<br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:96:00.1&quot; class=&quot;0x020000&quot; link_speed=&quot;16 GT/s&quot; link_width=&quot;16&quot;"></span><br>       nic<br><span class="math-tex math-display" data-display="1" data-tex="net name=&quot;mlx5_1&quot; dev=&quot;1&quot; latency=&quot;0&quot; speed=&quot;25000&quot; port=&quot;2&quot; guid=&quot;0x7f7afb0003797334&quot; maxconn=&quot;131072&quot; gdr=&quot;1&quot;/"></span><br>       &#x2F;nic<br>     &#x2F;pci<br>	<br>   &#x2F;cpu<br> &#x2F;system<br>在我们的虚拟机实验环境上，所有设备都挂在同一个 Root Complex 下面，且没有 PCIe Switch 参与，是最简单的拓扑。</p>
+<p>$ lspci -tv<br>-[0000:00]-+-00.0  Intel Corporation 440FX - 82441FX PMC [Natoma]<br>           +-01.0  Intel Corporation 82371SB PIIX3 ISA [Natoma&#x2F;Triton II]<br>           +-01.1  Intel Corporation 82371SB PIIX3 IDE [Natoma&#x2F;Triton II]<br>           +-01.2  Intel Corporation 82371SB PIIX3 USB [Natoma&#x2F;Triton II]<br>           +-01.3  Intel Corporation 82371AB&#x2F;EB&#x2F;MB PIIX4 ACPI<br>           +-02.0  Cirrus Logic GD 5446<br>           +-03.0  Red Hat, Inc. Virtio network device<br>           +-04.0  Red Hat, Inc. Virtio block device<br>           +-05.0  Red Hat, Inc. Virtio memory balloon<br>           +-06.0  Red Hat, Inc. Virtio file system<br>           +-07.0-[01]–<br>           +-08.0  NVIDIA Corporation AD102GL [L20]<br>           +-09.0  NVIDIA Corporation AD102GL [L20]<br>           +-0a.0  Mellanox Technologies MT27800 Family [ConnectX-5]<br>           -0b.0  Mellanox Technologies MT27800 Family [ConnectX-5]</p>
+<p>$ ll &#x2F;sys&#x2F;bus&#x2F;pci&#x2F;devices&#x2F;<br>0000:00:00.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:00.0&#x2F;<br>0000:00:01.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:01.0&#x2F;<br>0000:00:01.1 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:01.1&#x2F;<br>0000:00:01.2 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:01.2&#x2F;<br>0000:00:01.3 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:01.3&#x2F;<br>0000:00:02.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:02.0&#x2F;<br>0000:00:03.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:03.0&#x2F;<br>0000:00:04.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:04.0&#x2F;<br>0000:00:05.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:05.0&#x2F;<br>0000:00:06.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:06.0&#x2F;<br>0000:00:07.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:07.0&#x2F;<br>0000:00:08.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:08.0&#x2F;<br>0000:00:09.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:09.0&#x2F;<br>0000:00:0a.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:0a.0&#x2F;<br>0000:00:0b.0 -  ..&#x2F;..&#x2F;..&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:0b.0&#x2F;<br>最后得到的 xml 融合信息如下。实验环境中的网卡 <span class="math-tex" data-display="0" data-tex="mlx5_0"></span> 和 <span class="math-tex" data-display="0" data-tex="mlx5_1"></span> 被进行了合并。</p>
+<p> system version&#x3D;”1”<br><span class="math-tex math-display" data-display="1" data-tex="cpu host_hash=&quot;0x3bd87a3604afa55d&quot; numaid=&quot;-1&quot; arch=&quot;x86_64&quot; vendor=&quot;GenuineIntel&quot; familyid=&quot;6&quot; modelid=&quot;207&quot;"></span></p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:00:08.0&quot; class=&quot;0x030200&quot; vendor=&quot;0x10de&quot; device=&quot;0x26ba&quot; subsystem_vendor=&quot;0x10de&quot; subsystem_device=&quot;0x1957&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;0&quot;"></span><br>       gpu dev&#x3D;”0” sm&#x3D;”89” rank&#x3D;”0” gdr&#x3D;”1”&#x2F;<br>     &#x2F;pci </p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:00:09.0&quot; class=&quot;0x030200&quot; vendor=&quot;0x10de&quot; device=&quot;0x26ba&quot; subsystem_vendor=&quot;0x10de&quot; subsystem_device=&quot;0x1957&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;0&quot;"></span><br>       gpu dev&#x3D;”1” sm&#x3D;”89” rank&#x3D;”1” gdr&#x3D;”1”&#x2F;<br>     &#x2F;pci </p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:00:00.0&quot; class=&quot;0x060000&quot; vendor=&quot;0x8086&quot; device=&quot;0x1237&quot; subsystem_vendor=&quot;0x1af4&quot; subsystem_device=&quot;0x1100&quot; link_speed=&quot;&quot; link_width=&quot;0&quot;"></span><br>       nic<br><span class="math-tex math-display" data-display="1" data-tex="net name=&quot;mlx5_0&quot; dev=&quot;0&quot; latency=&quot;0&quot; speed=&quot;25000&quot; port=&quot;1&quot; guid=&quot;0x7f7afb0003797334&quot; maxconn=&quot;131072&quot; gdr=&quot;0&quot;/"></span><br><span class="math-tex math-display" data-display="1" data-tex="net name=&quot;mlx5_1&quot; dev=&quot;1&quot; latency=&quot;0&quot; speed=&quot;25000&quot; port=&quot;2&quot; guid=&quot;0x7f7afb0003797334&quot; maxconn=&quot;131072&quot; gdr=&quot;0&quot;/"></span><br>       &#x2F;nic<br>     &#x2F;pci </p>
+<p>   &#x2F;cpu<br> &#x2F;system<br>上述逻辑在 rank0 中对应如下日志：</p>
+<p>&#x2F;&#x2F; PCIe 链路推导<br>3068.938120 ncclTopoSetAttrFromSys:472 NCCL TRACE Read from sys &#x2F;sys&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:08.0&#x2F;class -  class&#x3D;0x030200<br>3068.949021 ncclTopoSetAttrFromSys:472 NCCL TRACE Read from sys &#x2F;sys&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:08.0&#x2F;vendor -  vendor&#x3D;0x10de<br>3068.955660 ncclTopoSetAttrFromSys:472 NCCL TRACE Read from sys &#x2F;sys&#x2F;devices&#x2F;pci0000:00&#x2F;0000:00:08.0&#x2F;device -  device&#x3D;0x26ba<br>……</p>
+<p>&#x2F;&#x2F; 网卡合并<br>3069.492280 ncclTopoMakeVNics: <span class="math-tex" data-display="0" data-tex="1314 NCCL TRACE Found physical ncclNet node 0 mlx5_0"></span><br>3069.494257 ncclTopoMakeVNics: <span class="math-tex" data-display="0" data-tex="1314 NCCL TRACE Found physical ncclNet node 1 mlx5_1"></span><br><span class="math-tex math-display" data-display="1" data-tex="ncclIbMakeVDeviceInternal:649 NCCL INFO NET/IB : Made virtual device [2] name=mlx5_0+mlx5_1 speed=50000 ndevs=2"></span><br>ncclTopoMakeVnic:1029 NCCL INFO TOPO&#x2F;NET : Made vNic 2<br>3069.508220 ncclTopoGetVNicParent: <span class="math-tex" data-display="0" data-tex="1270 NCCL TRACE Re-found physical ncclNet node 0 mlx5_0"></span><br>3069.510005 ncclTopoGetVNicParent: <span class="math-tex" data-display="0" data-tex="1270 NCCL TRACE Re-found physical ncclNet node 1 mlx5_1"></span><br>3069.512078 ncclTopoGetVNicParent:1295 NCCL TRACE Selected parent pci with path 1<br>ncclTopoPopulateNics: <span class="math-tex" data-display="0" data-tex="1357 NCCL INFO NET/IB : GPU Direct RDMA Disabled for HCA 2 'mlx5_0+mlx5_1'"></span><br>3069.519502 ncclTopoTrimXmlRec: <span class="math-tex" data-display="0" data-tex="982 NCCL TRACE Removing node net mlx5_0 (null)"></span><br>3069.521424 ncclTopoTrimXmlRec: <span class="math-tex" data-display="0" data-tex="982 NCCL TRACE Removing node net mlx5_1 (null)"></span></p>
+<p>&#x2F;&#x2F; 同主机内部 XML 信息融合<br>3072.011796 bootstrapIntraNodeAllGather:1128 NCCL TRACE rank 0 nranks 2 size 2562056 - ENTER<br>3072.029868 ncclSocketConnect:718 NCCL TRACE Connecting to socket 10.10.10.11 46225<br>3073.529592 socketRingAllGather:1032 NCCL TRACE socketRingAllGather started: rank&#x3D;0 nranks&#x3D;2<br>3073.533829 socketRingAllGather:1034 NCCL TRACE bidirectional bootstrap: totalSteps&#x3D;1<br>3074.657969 socketRingAllGather:1064 NCCL TRACE socketRingAllGather first message in 0.001121 (2285.429856 MB&#x2F;sec), rest in 0.000000 (50236392.156863 MB&#x2F;sec)<br>3074.684796 bootstrapIntraNodeAllGather:1142 NCCL TRACE rank 0 nranks 2 size 2562056 - DONE<br>NCCL对PCIe节点建图通过 PCIe 链路推导得到了 GPU 到 CPU ， NIC 到 CPU，以及 GPU 到 NIC 之间的基于 xml 的拓扑信息，但是还缺乏它们之间的链路连接关系。因此需要通过建图，将 PCIe 设备通过 PCIe 路径连接起来。就比如有多个孤立岛，现在按照路径规划（实际的 PCIe 路径）在它们之间建立桥梁，实现互通，从而为 NCCL 后续最优通信路径的搜索打基础。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/01b6001e8e.jpg" alt="图片"><br>NCCL 使用 ncclTopoGetSystemFromXml 在 PCIe 设备之间建图。</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank<br>                ncclTopoGetSystem<br>                    ncclTopoGetSystemFromXml(struct ncclXml* xml, struct ncclTopoSystem topoSystem, const $uint64_t$ localHostHash)<br>NCCL 定义了六种设备类型，分别是：NCCL_TOPO_NODE_TYPES &#x3D; [GPU，PCI，NVS，CPU，NIC，NET]，每种设备类型支持最大 NCCL_TOPO_MAX_NODES &#x3D; 576 个节点，每个节点支持最多 NCCL_TOPO_MAX_LINKS &#x3D; 576 个 PCIe 连接。其中，struct ncclTopoNode 里面的 struct ncclTopoLink links[NCCL_TOPO_MAX_LINKS]，用于记录当前 PCIe 设备节点的路径信息，也就是记录从它可达其它 PCIe 设备的路径信息。</p>
+<p>struct ncclTopoNode {<br>  ……<br>  &#x2F;&#x2F; Type specific data<br>  union {<br>    struct {<br>      int dev; &#x2F;&#x2F; NVML dev number<br>      int rank;<br>      ……<br>    }gpu;<br>    struct {<br>      int dev; &#x2F;&#x2F; Plugin dev number<br>      $uint64_t$ pciId;<br>      ……<br>    }net;<br>    struct {<br>      int arch;<br>      int vendor;<br>      ……<br>    }cpu;<br>    struct {<br>      $uint64_t$ device;<br>    }pci;<br>  };</p>
+<p>  int nlinks;<br>  struct ncclTopoLink links[NCCL_TOPO_MAX_LINKS];</p>
+<p>  &#x2F;&#x2F; Pre-computed paths to GPUs and NICs<br>  struct ncclTopoLinkList* paths[NCCL_TOPO_NODE_TYPES];<br>  ……<br>};</p>
+<p>struct ncclTopoNodeSet {<br>  int count;<br>  struct ncclTopoNode nodes[NCCL_TOPO_MAX_NODES];<br>};</p>
+<p>struct ncclTopoSystem {<br>  int systemId;<br>  <span class="math-tex" data-display="0" data-tex="uint64_t"></span> hostHashes[NCCL_TOPO_MAX_NODES];<br>  int nHosts;<br>  struct ncclTopoNodeSet nodes[NCCL_TOPO_NODE_TYPES];<br>  float maxBw;<br>  float totalBw;<br>  int inter;<br>};</p>
+<p>struct ncclTopoLink {<br>  int type;<br>  float bw;<br>  struct ncclTopoNode* remNode;<br>};</p>
+<p>#define NCCL_TOPO_NODE_TYPES 6<br>#define NCCL_TOPO_MAX_NODES 576<br>#define NCCL_TOPO_MAX_LINKS 576</p>
+<p>#define GPU 0<br>#define PCI 1<br>#define NVS 2<br>#define CPU 3 &#x2F;&#x2F; Actually NUMA domains<br>#define NIC 4<br>#define NET 5<br>假设有 XML 视图：</p>
+<p> system version&#x3D;”1”<br><span class="math-tex math-display" data-display="1" data-tex="cpu host_hash=&quot;0x3bd87a3604afa55d&quot; numaid=&quot;0&quot; arch=&quot;x86_64&quot; vendor=&quot;GenuineIntel&quot; familyid=&quot;6&quot; modelid=&quot;207&quot;"></span><br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d1:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16 GT/s&quot; link_width=&quot;16&quot;"></span></p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d3:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”0” sm&#x3D;”89” rank&#x3D;”0” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci<br>	<br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:d4:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”1” sm&#x3D;”89” rank&#x3D;”1” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci </p>
+<pre><code> /pci 
+</code></pre>
+<p>   &#x2F;cpu </p>
+<p><span class="math-tex math-display" data-display="1" data-tex="cpu host_hash=&quot;0x3bd87a3604afa55d&quot; numaid=&quot;1&quot; arch=&quot;x86_64&quot; vendor=&quot;GenuineIntel&quot; familyid=&quot;6&quot; modelid=&quot;207&quot;"></span><br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:ef:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16 GT/s&quot; link_width=&quot;16&quot;"></span></p>
+<p><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:78:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”0” sm&#x3D;”89” rank&#x3D;”2” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci<br>	<br><span class="math-tex math-display" data-display="1" data-tex="pci busid=&quot;0000:79:00.0&quot; class=&quot;0x030200&quot; link_speed=&quot;16.0 GT/s PCIe&quot; link_width=&quot;16&quot;"></span><br>         gpu dev&#x3D;”1” sm&#x3D;”89” rank&#x3D;”3” gdr&#x3D;”1”&#x2F;<br>       &#x2F;pci </p>
+<pre><code> /pci 
+</code></pre>
+<p>   &#x2F;cpu<br> &#x2F;system<br>通过 ncclTopoAddCpu，从 XML 拓扑的 cpu 开始建图。遍历 XML 的 cpu 节点（如果是多 NUMA 环境，XML 里将是多个 CPU -  PCI 的视图）。</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoGetSystemFromXml(struct ncclXml* xml, struct ncclTopoSystem topoSystem, const <span class="math-tex" data-display="0" data-tex="uint64_t"></span> localHostHash) {<br>  ……<br>  for (int s&#x3D;0; s topNode- nSubs; s++) {<br>    struct ncclXmlNode* node &#x3D; topNode- subs[s];<br>    if (strcmp(node- name, “cpu”) &#x3D;&#x3D; 0) NCCLCHECK(ncclTopoAddCpu(node, *topoSystem));<br>  }</p>
+<p>  ……<br>}<br>从 XML 里遍历当前 cpu 下的 pci 节点。通过 ncclTopoAddPci 去建立 CPU 和 PCIe Switch，以及 PCIe Switch 与 GPU 或者 NIC 的连接。</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoAddCpu(struct ncclXmlNode* xmlCpu, struct ncclTopoSystem* system) {<br>  ……<br>  for (int s&#x3D;0; s xmlCpu- nSubs; s++) {<br>    struct ncclXmlNode* node &#x3D; xmlCpu- subs[s];<br>    if (strcmp(node- name, “pci”) &#x3D;&#x3D; 0) NCCLCHECK(ncclTopoAddPci(node, system, cpu, systemId, numaId));<br>    if (strcmp(node- name, “nic”) &#x3D;&#x3D; 0) {<br>      ……<br>      NCCLCHECK(ncclTopoAddNic(node, system, nic, systemId));<br>    }<br>  }<br>  ……<br>}<br>在 ncclTopoAddPci 里，连接建立的算法思想可以总结如下：</p>
+<ul>
+<li><p>如果当前节点就是一个 PCIe 设备，那么通过 ncclTopoCreateNode 将当前节点添加到 struct ncclTopoNodeSet nodes[NCCL_TOPO_NODE_TYPES]，并调用两次 ncclTopoConnectNodes 分别去建立当前 PCIe 设备 与 parent CPU 的连接，以及建立 parent CPU 与 当前 PCIe 设备的连接</p>
+</li>
+<li><p>如果当前节点是一个 PCIe Switch，且 Switch 下面还有其它 PCIe 设备，那么继续遍历 Switch 下面的 PCIe 设备，并递归调用 ncclTopoAddPci。当前层次的 PCIe Switch 与 上层 parent CPU 的正反连接在最后递归回溯时再执行</p>
+</li>
+<li><p>通过 ncclTopoAddPci 递归，直至达到最底层 PCIe 设备，比如 GPU &#x2F; NIC，那么将当前节点添加到 struct ncclTopoNodeSet nodes[NCCL_TOPO_NODE_TYPES]，并调用两次 ncclTopoConnectNodes 分别去建立当前 GPU &#x2F; NIC 与 parent PCIe Switch 的连接，以及建立 parent PCIe Switch 与 当前 GPU &#x2F; NIC 设备的连接。注意，这里的连接类型是：<span class="math-tex" data-display="0" data-tex="LINK_PCI"></span>，表示通过 PCIe 链路连接。<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoAddPci(struct ncclXmlNode* xmlPci, struct ncclTopoSystem* system, struct ncclTopoNode* parent, int systemId, int numaId) {<br>  ……<br>} else if (type &#x3D;&#x3D; PCI) {<br>  NCCLCHECK(ncclTopoCreateNode(system,  node, type, NCCL_TOPO_ID(systemId, busId)));<br>  NCCLCHECK(xmlGetAttr(xmlPci, “vendor”,  str));<br>  if (str) node- pci.device +&#x3D; strtol(str, NULL, 0)    48;<br>  NCCLCHECK(xmlGetAttr(xmlPci, “device”,  str));<br>  if (str) node- pci.device +&#x3D; strtol(str, NULL, 0)    32;<br>  ……</p>
+<p>  for (int s&#x3D;0; s xmlPci- nSubs; s++) {<br>struct ncclXmlNode* xmlSubPci &#x3D; xmlPci- subs[s];<br>if (strcmp(xmlSubPci- name, “pcilink”) !&#x3D; 0) { &#x2F;&#x2F; PCI links will be added later<br>  NCCLCHECK(ncclTopoAddPci(xmlSubPci, system, node, systemId, numaId));<br>}<br>  }<br>}</p>
+<p>……<br>if (node) {<br>  ……<br>  NCCLCHECK(ncclTopoConnectNodes(node, parent, $LINK_PCI$, width<em>speed&#x2F;80.0));<br>  NCCLCHECK(ncclTopoConnectNodes(parent, node, $LINK_PCI$, width</em>speed&#x2F;80.0));<br>}<br>return ncclSuccess;</p>
+</li>
+</ul>
+<p>}<br>向 node- links 数组里添加 remNode 节点，实现两个节点的连接。调用两次就表示相互互联。</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoConnectNodes(struct ncclTopoNode* node, struct ncclTopoNode* remNode, int type, float bw) {</p>
+<p>  ……<br>  struct ncclTopoLink* link;<br><span class="math-tex math-display" data-display="1" data-tex="for (link = node- links; link - node- links != NCCL_TOPO_MAX_LINKS    link- remNode; link++) {"></span><br>    if (link- remNode &#x3D;&#x3D; remNode    link- type &#x3D;&#x3D; type) break;<br>  }</p>
+<p>  if (link- remNode &#x3D;&#x3D; NULL) node- nlinks++;<br>  link- type &#x3D; type;<br>  link- remNode &#x3D; remNode;<br>  link- bw +&#x3D; bw;</p>
+<p>  &#x2F;&#x2F; Sort links in BW descending order<br>  struct ncclTopoLink linkSave;<br>  memcpy( linkSave, link, sizeof(struct ncclTopoLink));<br>  while (link !&#x3D; node- links) {<br>    if ((link-1)- bw  &#x3D; linkSave.bw) break;<br>    memcpy(link, link-1, sizeof(struct ncclTopoLink));<br>    link–;<br>  }<br>  memcpy(link,  linkSave, sizeof(struct ncclTopoLink));<br>  ……<br>}<br>回到 ncclTopoGetSystemFromXml 最外层：</p>
+<ul>
+<li><p>通过 ncclTopoAddCpu，NCCL 实现了对当前实体节点上众多 GPU，PCI，NVS，CPU，NIC，NET 设备的建图  </p>
+</li>
+<li><p>任意 PCIe 设备都记录了它自身周边通过 PCIe 链路的可达信息</p>
+</li>
+<li><p>每个 PCIe 设备都只知道自己周边有哪些下一跳节点，但是只有一层可达信息</p>
+</li>
+<li><p>每个 PCIe 设备的连接都是双向的，即 parent  -  child 模式，连接类型为： <span class="math-tex" data-display="0" data-tex="LINK_PCI"></span></p>
+</li>
+<li><p>每条连接都被赋值了计算出来的带宽值</p>
+</li>
+<li><p>每个 PCIe 设备增加一个连接，就要按照连接带宽进行一次排序，将带宽最大的连接放在 links 数组的最前面</p>
+</li>
+<li><p>通过 ncclTopoAddNvLinks，构建 GPU 和 GPU 之间的 GPU0  —- NVLink —-  GPU1 连接，或者基于 NVSwitch 的 GPU0  —-NVLink—-  NVSwitch  —-NVLink—-  GPU1 连接。连接类型为： <span class="math-tex" data-display="0" data-tex="LINK_NVL"></span></p>
+</li>
+<li><p>通过 ncclTopoAddPciLinks，构建 PCIe 设备之间的 pcilink 连接（如果存在），连接类型为：<span class="math-tex" data-display="0" data-tex="LINK_LOC"></span>。pcilink 不是 PCIe 链路，是一种本地直连技术。 最终，通过 ncclTopoGetSystemFromXml，。</p>
+</li>
+<li><p>通过 ncclTopoConnectCpus，构建 CPU 之间的两两连接，连接类型为： <span class="math-tex" data-display="0" data-tex="LINK_SYS"></span></p>
+</li>
+<li><p>最后通过 ncclTopoSortSystem，将以上所有 PCIe 设备的连接数组 links，按照 NVLink -  PCI-down -  PCI-up -  SYS 的顺序排列。目的是在后续使用 DFS 进行路径搜索时，避免造成路径回退，确保搜索路径是在往目的 PCIe 节点前进。<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoGetSystemFromXml(struct ncclXml* xml, struct ncclTopoSystem topoSystem, const <span class="math-tex" data-display="0" data-tex="uint64_t"></span> localHostHash) {<br>……<br>for (int s&#x3D;0; s topNode- nSubs; s++) {<br>  struct ncclXmlNode* node &#x3D; topNode- subs[s];<br>  if (strcmp(node- name, “cpu”) &#x3D;&#x3D; 0) NCCLCHECK(ncclTopoAddCpu(node, *topoSystem));<br>}</p>
+<p>……<br>NCCLCHECK(ncclTopoAddNvLinks(topNode, *topoSystem, NULL, 0));<br>NCCLCHECK(ncclTopoAddC2c(topNode, *topoSystem, NULL, 0));<br>NCCLCHECK(ncclTopoAddPciLinks(topNode, *topoSystem, NULL, 0));</p>
+<p>NCCLCHECK(ncclTopoFlattenBcmSwitches(*topoSystem));<br>NCCLCHECK(ncclTopoConnectCpus(*topoSystem));<br>NCCLCHECK(ncclTopoSortSystem(*topoSystem));</p>
+</li>
+</ul>
+<p>}<br>NCCL 定义的 PCIe 设备间的连接类型</p>
+<p>#define LINK_LOC 0<br>#define LINK_NVL 1<br>&#x2F;&#x2F; Skipping 2 for <span class="math-tex" data-display="0" data-tex="PATH_NVB"></span><br>#define LINK_C2C 3<br>#define LINK_PCI 4<br>&#x2F;&#x2F; Skipping 5 for <span class="math-tex" data-display="0" data-tex="PATH_PXB"></span><br>&#x2F;&#x2F; Skipping 6 for <span class="math-tex" data-display="0" data-tex="PATH_PXN"></span><br>&#x2F;&#x2F; Skipping 7 for <span class="math-tex" data-display="0" data-tex="PATH_P2C"></span><br>&#x2F;&#x2F; Skipping 8 for <span class="math-tex" data-display="0" data-tex="PATH_PHB"></span><br>#define LINK_SYS 9<br>#define LINK_NET 10<br>无 NVSwitch，只有 NVLink 直连的拓扑图：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/f00cb7f092.jpg" alt="图片"><br>有 NVSwitch 硬件的拓扑图：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/1ff8b97474_v2-8ce7ae7cd9c75943f6fe2985d09b8dee_1440w.jpg" alt="图片"><br>但是需要注意，到目前为止，相关 PCIe 设备只有自身到周边一跳设备的连接关系。</p>
+<p>NCCL路径计算NCCL 已经建立了本节点上所有 PCIe 设备的连接图，但是还不知道该如何从某个 PCIe 设备到达另外一个 PCIe 设备。所以就需要计算 GPU, PCI, NVS, CPU, NIC, NET 它们之间的最优互通路径。例如需要计算 GPU 与 NIC 之间的最优路径，拓扑如果足够复杂，GPU 与 NIC 之间的互通路径可能有多条，NCCL 会从路径跳数，或者路径带宽去衡量，从而计算出一条最优路径。通过计算任意设备之间的最优互通路径，为后续 NCCL 进行多通道计算打基础。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/4f59c5ca33_v2-4ee33dca10b0f247d745776db2d8095e_1440w.jpg" alt="图片"><br>NCCL 使用 ncclTopoComputePaths 计算多个 PCIe 设备间的最优可达路径。</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank<br>                ncclTopoComputePaths(struct ncclTopoSystem* system, struct ncclComm* comm)<br>ncclTopoComputePaths 的前半部分实现如下：</p>
+<ul>
+<li><p>从指定的 CPU 节点出发，计算其它任意 PCIe（GPU, PCI, NVS, NET）设备达到当前 CPU 的最优路径</p>
+</li>
+<li><p>从指定的 GPU 节点出发，计算其它任意 PCIe（CPU, PCI, NVS, NET）设备达到当前 GPU 的最优路径</p>
+</li>
+<li><p>从指定的 NET 节点出发，计算其它任意 PCIe（GPU, PCI, NVS, CPU）设备达到当前 NET 的最优路径</p>
+</li>
+<li><p>从指定的 NVS 节点出发，计算其它任意 PCIe（GPU, PCI, NET, CPU）设备达到当前 NVS 的最优路径<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoComputePaths(struct ncclTopoSystem* system, struct ncclComm* comm) {<br>&#x2F;&#x2F; Precompute paths between GPUs&#x2F;NICs.</p>
+<p>&#x2F;&#x2F; Remove everything in case we’re re-computing<br>ncclTopoRemovePaths(system);</p>
+<p>&#x2F;&#x2F; Set direct paths to CPUs. We need them in many cases.<br>for (int c&#x3D;0; c system- nodes[CPU].count; c++) {<br>  NCCLCHECK(ncclTopoSetPaths(system- nodes[CPU].nodes+c, system));<br>}</p>
+<p>&#x2F;&#x2F; Set direct paths to GPUs.<br>for (int g&#x3D;0; g system- nodes[GPU].count; g++) {<br>  NCCLCHECK(ncclTopoSetPaths(system- nodes[GPU].nodes+g, system));<br>}</p>
+<p>&#x2F;&#x2F; Set direct paths to NICs.<br>for (int n&#x3D;0; n system- nodes[NET].count; n++) {<br>  NCCLCHECK(ncclTopoSetPaths(system- nodes[NET].nodes+n, system));<br>}</p>
+<p>&#x2F;&#x2F; Set direct paths to NVSwitches.<br>for (int n&#x3D;0; n system- nodes[NVS].count; n++) {<br>  NCCLCHECK(ncclTopoSetPaths(system- nodes[NVS].nodes+n, system));<br>}<br>……</p>
+</li>
+</ul>
+<p>}<br>注意，是从指定设备出发，计算其它任意 PCIe 设备达到当前指定设备的最优路径。意味着在路径探索过程中，会在其它任意中间节点添加到达当前指定的，出发节点的路径信息。</p>
+<p>比如有 PCIe 如下拓扑：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/3a75740f46.jpg" alt="图片"></p>
+<ul>
+<li>从 GPU0 出发时，在 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>，<span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>，GPU1 中都会添加自身到达 GPU0 的最优路径信息</li>
+<li>从 GPU1 出发时，在 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>，<span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>，GPU0 中都会添加自身到达 GPU1 的最优路径信息ncclTopoSetPaths 是实现路径计算的关键函数，通过 BFS 逐层搜索其它 PCIe 设备实现。</li>
+</ul>
+<p>static <span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoSetPaths(struct ncclTopoNode* baseNode, struct ncclTopoSystem* system) {</p>
+<p>  ……<br>  nodeList.count &#x3D; 1;<br>  nodeList.list[0] &#x3D; baseNode;</p>
+<p>  &#x2F;&#x2F; 将出发节点 baseNode 初始化<br>  NCCLCHECK(getPath(system, baseNode, baseNode- type, baseNode- id,  basePath));<br>  basePath- count &#x3D; 0;<br><span class="math-tex math-display" data-display="1" data-tex="basePath- bw = LOC_BW;"></span><br><span class="math-tex math-display" data-display="1" data-tex="basePath- type = PATH_LOC;"></span></p>
+<p>  while (nodeList.count) {<br>    nextNodeList.count &#x3D; 0;</p>
+<pre><code>for (int n=0; n nodeList.count; n++) {
+
+  struct ncclTopoNode* node = nodeList.list[n];
+  NCCLCHECK(getPath(system, node, baseNode- type, baseNode- id,  path));
+
+  for (int l=0; l node- nlinks; l++) {
+    struct ncclTopoLink* link = node- links+l;
+    struct ncclTopoNode* remNode = link- remNode;
+    ......
+
+    NCCLCHECK(getPath(system, remNode, baseNode- type, baseNode- id,  remPath));
+    float bw = std::min(path- bw, link- bw);
+    ......
+
+    // 如果remPath- bw == 0，直接进入
+    // 如果remPath- bw != 0，比较跳数。当前路径跳数：path- count，小于 remPath- count 时，再比较带宽
+    // 如果最后当前路径带宽高于之前计算的 remPath- bw，尝试更新
+    if ((remPath- bw == 0 || remPath- count   path- count)    remPath- bw   bw) {
+      // Find reverse link
+      for (int l=0; l remNode- nlinks; l++) {
+        if (remNode- links[l].remNode == node    remNode- links[l].type == link- type) {
+          // 将 remPath- list[0] 的第一个连接指向当前 node
+          remPath- list[0] = remNode- links+l;
+          break;
+        }
+      }
+      ......
+
+      // 将剩余的，在前面已经得到的路径拷贝到 remPath- list
+      for (int i=0; i path- count; i++) remPath- list[i+1] = path- list[i];
+
+      // 赋值路径跳数和带宽
+      remPath- count = path- count + 1;
+      remPath- bw = bw;
+
+      ......
+      // 赋值路径类型
+</code></pre>
+<p><span class="math-tex math-display" data-display="1" data-tex="if (link- type == LINK_PCI    (node- type == CPU || link- remNode- type == CPU)) type = PATH_PHB;"></span></p>
+<pre><code>      ......
+      remPath- type = std::max(path- type, type);
+
+      // 寻找 nextNodeList 中是否已存在 remNode
+      // 如果存在，则不会将 remNode 添加至 nextNodeList
+      // 如果不存在，则将 remNode 添加至 nextNodeList
+      for (i=0; i nextNodeList.count; i++) if (nextNodeList.list[i] == remNode) break;
+      if (i == nextNodeList.count) nextNodeList.list[nextNodeList.count++] = remNode;
+    }
+  }
+}
+
+// 将 nextNodeList 拷贝至 nodeList ，使用 nodeList 重新遍历
+memcpy( nodeList,  nextNodeList, sizeof(nodeList));
+</code></pre>
+<p>  }<br>  ……<br>}<br>按照如下拓扑，算法可通过拓扑 demo 简单推导为：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/3a75740f46.jpg" alt="图片"></p>
+<ul>
+<li>初始化basenodebasenode 赋值为 GPU0，因此有：</li>
+</ul>
+<p>basePath- count &#x3D; 0<br><span class="math-tex math-display" data-display="1" data-tex="basePath- bw = LOC_BW"></span><br><span class="math-tex math-display" data-display="1" data-tex="basePath- type = PATH_LOC"></span><br>节点 GPU0 到 GPU0 的路径为 LOCAL</p>
+<p>节点到 GPU0 的路径路由跳数<span class="math-tex" data-display="0" data-tex="GPU0PATH_LOC0"></span>用于循环的 nodeList 只有 GPU0</p>
+<p>nodeList &#x3D; { GPU0 }</p>
+<ul>
+<li>遍历 GPU0GPU0 有两个连接，分别是：<span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 和 GPU1</li>
+</ul>
+<p>GPU0 –(PCI)–  <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span><br>GPU0 –(NVL)–  GPU1</p>
+<ul>
+<li><p>baseNode 初始化</p>
+</li>
+<li><p>用于循环的节点链表为： nodeList &#x3D; { GPU0 }<br> 节点到 GPU0 的路径路径跳数<span class="math-tex" data-display="0" data-tex="GPU0PATH_LOC0"></span></p>
+</li>
+<li><p>GPU0 有两个连接，分别是：<span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 和 GPU1</p>
+</li>
+<li><p><span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 的 remPath- list[0] 将被赋值为 GPU0</p>
+</li>
+<li><p>GPU1 的 remPath- list[0] 也将被赋值为 GPU0</p>
+</li>
+<li><p>最后用于下次循环的节点链表为： nodeList &#x3D; { <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>, GPU1} | 节点   | 到 GPU0 的路径 | 路径跳数 | | —-  | :——–: | :——-:   | | GPU0  |  <span class="math-tex" data-display="0" data-tex="PATH_LOC"></span>  |    0        | | <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>  |  <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> -  GPU0  |    1      | | GPU1     |  GPU1 -  GPU0     |    1      |</p>
+</li>
+<li><p>开始下次大循环： <span class="math-tex" data-display="0" data-tex="while (nodeList = { PCI_SW1, GPU1})"></span></p>
+</li>
+<li><p>先遍历节点 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>，那么它的 remNode 为 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>，因此 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 的 remPath- list[0] 将被赋值为 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>, remPath- list[1] 将被赋值为 GPU0，此时 remPath- count &#x3D; 2<br> 节点到 GPU0 的路径路径跳数GPU0PATH_LOC0PCI_SW1PCI_SW1 -  GPU01GPU1GPU1 -  GPU01PCI_SW2PCI_SW2 -  <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> -  GPU02</p>
+</li>
+<li><p>再遍历节点 GPU1，此时 GPU1 的 remNode 同样为 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>，但是：</p>
+</li>
+<li><p>remPath- bw !&#x3D; 0，因为遍历 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 时，<span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 已经被赋值</p>
+</li>
+<li><p>此时 remPath- count &#x3D; 2，path- count &#x3D; 1（GPU1 的 path- count 目前还是 1），所以 (remPath- bw &#x3D;&#x3D; 0 || remPath- count   path- count) 最终为 true</p>
+</li>
+<li><p>因此再看 remPath- bw   bw 是否满足。当前 remPath- bw 也因为遍历 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 时被赋值，但是如果 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> -  <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> -  GPU0 的路径带宽确实比 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> -  GPU1 -  GPU0 要小，那么，NCCL 会将 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 的路径信息更新为最优路径：<span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>- GPU1- GPU0。因为 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 已经在遍历节点 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 时被缓存到 nodeList，所以遍历 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 时不再添加。因此，nodeList 只有 <span class="math-tex" data-display="0" data-tex="PCI_SW2"></span></p>
+</li>
+</ul>
+<p>节点到 GPU0 的路径路径跳数GPU0PATH_LOC0PCI_SW1PCI_SW1 -  GPU01GPU1GPU1 -  GPU01PCI_SW2PCI_SW2 -  GPU1 -  GPU02</p>
+<ul>
+<li><p>开始下次大循环： <span class="math-tex" data-display="0" data-tex="while (nodeList = { PCI_SW2 })，"></span></p>
+</li>
+<li><p><span class="math-tex" data-display="0" data-tex="PCI_SW2"></span> 有两个连接，分别是：<span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 和 GPU1</p>
+</li>
+<li><p>遍历 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span> 和 GPU1 时，都因为  remPath- count(1)   path- count(2)， 不满足（比如 <span class="math-tex" data-display="0" data-tex="PCI_SW1"></span>- count &#x3D; 1，<span class="math-tex" data-display="0" data-tex="PCI_SW2"></span>- count &#x3D; 2），导致 nodeList &#x3D; { NULL }， 因此整个算法流程结束。</p>
+</li>
+</ul>
+<p>ncclTopoComputePaths 的前半部分用于 PCIe 设备之间的最优物理路径计算，获得的是：在硬件能力允许的条件下，怎么走最快的物理路径。但是物理路径可达不代表一些能力实际可用，比如物理 GPU 之间的 P2P PCIe Switch 不支持，或者未开启 PCIe P2P，或者 rank 运行在容器内，共享内存 SHM 方式可能是禁止的。因此，在 ncclTopoComputePaths 后半部分，将标记这些信息，为下一轮进行 PCIe 设备间路径重新计算做铺垫。具体实现可总结为：</p>
+<ul>
+<li><p>检查任意 GPU 之间是否支持 P2P 和 SHM，如果都不支持，那么这两个 GPU 之间的路径类型标记为 <span class="math-tex" data-display="0" data-tex="PATH_NET"></span></p>
+</li>
+<li><p>同一物理节点内部，支持通过 GPU 中继，允许比如 GPU0 通过 GPU1 访问 NIC0，但是只允许数据发送方向，即 GPU0 向外发送数据通过 GPU1 中继</p>
+</li>
+<li><p>如果 GPU 和 NIC 之间的 GDR（GPU Direct RDMA） 模式不可用，则在它们之间添加中继 CPU 节点，强制数据从 CPU 经过</p>
+</li>
+<li><p>提前计算与 NIC 处于同一 CPU 域的 GPU，并缓存<span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoComputePaths(struct ncclTopoSystem* system, struct ncclComm* comm) {<br>……<br>&#x2F;&#x2F; Update path for GPUs when we don’t want to &#x2F; can’t use GPU Direct P2P<br>for (int g&#x3D;0; g system- nodes[GPU].count; g++) {</p>
+<p>  ……<br>  &#x2F;&#x2F; Remove GPUs we can’t (or don’t want to) communicate with through P2P or SHM<br>  struct ncclPeerInfo* dstInfo &#x3D; comm- peerInfo+system- nodes[GPU].nodes[g].gpu.rank;<br>  for (int p&#x3D;0; p system- nodes[GPU].count; p++) {<br>……<br>int p2p;<br>NCCLCHECK(ncclTransports[$TRANSPORT_P2P$]- canConnect( p2p, comm, NULL, srcInfo, dstInfo));<br>if (p2p &#x3D;&#x3D; 0) {<br>  NCCLCHECK(ncclTransports[$TRANSPORT_SHM$]- canConnect( shm, comm, NULL, srcInfo, dstInfo));<br>  if (shm &#x3D;&#x3D; 0) {<br>    &#x2F;&#x2F; Mark this peer as inaccessible. We’ll trim it later.</p>
+</li>
+</ul>
+<p><span class="math-tex math-display" data-display="1" data-tex="system- nodes[GPU].nodes[p].paths[GPU][g].type = PATH_NET;"></span><br>        }<br>      }<br>    }<br>  }<br>  ……</p>
+<p>  &#x2F;&#x2F; Update paths for NICs (no GPU Direct, PXN, …)<br>  for (int n&#x3D;0; n system- nodes[NET].count; n++) {<br>    struct ncclTopoNode* netNode &#x3D; system- nodes[NET].nodes+n;</p>
+<pre><code>for (int g=0; g system- nodes[GPU].count; g++) {
+
+  // Check whether we can access the NIC through another NVLink-connected GPU (PXN)
+  struct ncclTopoNode* gpu = system- nodes[GPU].nodes+g;
+  if (ncclPxnDisable(comm) != 1) {
+    ......
+    if (localGpuIndex != g    localGpuIndex != -1) {
+      // PXN = PCI + NVLink.
+        ......
+        NCCLCHECK(addInterStep(system, GPU, localGpuIndex, GPU, g, NET, n));
+    }
+  }
+
+  if (gpu- paths[NET][n].type   $PATH_PHB$) {
+    // Update path when we dont want to / can&#39;t use GPU Direct RDMA.
+    ......
+    if (gdr == 0) {
+      // We cannot use GPU Direct RDMA, divert all traffic through the CPU local to the GPU
+      int localCpu;
+      NCCLCHECK(ncclGetLocalCpu(system, g,  localCpu));
+      NCCLCHECK(addInterStep(system, CPU, localCpu, NET, n, GPU, g));
+      NCCLCHECK(addInterStep(system, CPU, localCpu, GPU, g, NET, n));
+    }
+  }
+}
+</code></pre>
+<p>  }</p>
+<p>  &#x2F;&#x2F; Pre-compute NET local gpus to accelerate search<br>  for (int n&#x3D;0; n system- nodes[NET].count; n++) {<br>    ……<br>    NCCLCHECK(ncclTopoGetLocalGpu(system, net- id,  net- net.localGpu));<br>  }<br>  ……<br>}<br>NCCL 经过路径计算，如图中每个 PCIe 设备有如下路径信息：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/b25250463e_v2-8146292d2ee3f1b8be763a16801d22d8_1440w.jpg" alt="图片"><br>PCIe设备裁剪和路径重新计算ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank<br>                &#x2F;&#x2F; 路径初始计算<br>                ncclTopoComputePaths(struct ncclTopoSystem* system, struct ncclComm* comm)<br>                &#x2F;&#x2F; 设备裁剪<br>                ncclTopoTrimSystem(struct ncclTopoSystem* system, struct ncclComm* comm)<br>                &#x2F;&#x2F; 路径再次计算<br>                ncclTopoComputePaths(struct ncclTopoSystem* system, struct ncclComm* comm)<br>GPU 之间的裁剪逻辑可总结为：</p>
+<ul>
+<li>判断 GPU 之间的路径类型是否小于类型 <span class="math-tex" data-display="0" data-tex="PATH_NET"></span>，如果小于则在同一个 domain，否则在不同 domain</li>
+<li>通过 myDomain 记录本 rank 所在 domain</li>
+<li>将与当前 rank 不在同一个 domain 的 GPU 节点都删掉  </li>
+<li>删除该节点的所有 paths</li>
+<li>从其它节点的 links 中删除与该节点的连接 link</li>
+</ul>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoTrimSystem(struct ncclTopoSystem* system, struct ncclComm* comm) {</p>
+<p>  int <em>domains;<br><span class="math-tex math-display" data-display="1" data-tex="int64_t *ids = NULL;"></span><br>  int myDomain &#x3D; 0;<br>  int ngpus &#x3D; system- nodes[GPU].count;<br>  ……<br>  for (int g&#x3D;0; g system- nodes[GPU].count; g++) {<br>    struct ncclTopoNode</em> gpu &#x3D; system- nodes[GPU].nodes+g;<br>    domains[g] &#x3D; g;<br>    ids[g] &#x3D; gpu- id;<br>    for (int p&#x3D;0; p g; p++) {<br>      if (gpu- paths[GPU][p].type   $PATH_NET$) {<br>        domains[g] &#x3D; std::min(domains[g], domains[p]);<br>      }<br>    }<br>    if (gpu- gpu.rank &#x3D;&#x3D; comm- rank) myDomain &#x3D; domains[g];<br>  }</p>
+<p>  for (int i&#x3D;0; i ngpus; i++) {<br>    if (domains[i] &#x3D;&#x3D; myDomain) continue;<br>    ……<br>    for (g&#x3D;0; g system- nodes[GPU].count &#x2F;* This one varies over the loops *&#x2F;; g++) {<br>      gpu &#x3D; system- nodes[GPU].nodes+g;<br>      if (gpu- id &#x3D;&#x3D; ids[i]) break; else gpu&#x3D;NULL;<br>    }<br>    ……<br>    NCCLCHECKGOTO(ncclTopoRemoveNode(system, GPU, g), ret, fail);<br>  }<br>  ……<br>}</p>
+<p><span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> ncclTopoRemoveNode(struct ncclTopoSystem* system, int type, int index) {<br>  ……<br><span class="math-tex math-display" data-display="1" data-tex="for (int t=0; t NCCL_TOPO_NODE_TYPES; t++) {"></span><br>    free(delNode- paths[t]);</p>
+<p>  ……<br>  while (l node- nlinks    node- links[l].remNode &#x3D;&#x3D; delNode) {<br>    memmove(…);<br>    node- nlinks–;<br>  }<br>}<br>NCCL 基于裁剪后的拓扑，再次重新计算所有 PCIe 设备的可达路径。从而得到一个运行环境实际可用的拓扑路径，为后续通道计算做铺垫。以上逻辑对应日志如下：</p>
+<h1 id="设备列举"><a href="#设备列举" class="headerlink" title="设备列举"></a>设备列举</h1><p>ncclTopoPrint:316 NCCL INFO &#x3D;&#x3D;&#x3D; System : maxBw 6.2 totalBw 24.0 &#x3D;&#x3D;&#x3D;<br>ncclTopoPrintRec:289 NCCL INFO CPU&#x2F;0-ffffffffffffff (1&#x2F;1&#x2F;4)<br>ncclTopoPrintRec:289 NCCL INFO + PCI[24.0] - GPU&#x2F;0-80 (0)<br>ncclTopoPrintRec:289 NCCL INFO + PCI[24.0] - GPU&#x2F;0-90 (1)<br>ncclTopoPrintRec:289 NCCL INFO + PCI[12.0] - NIC&#x2F;0-0<br>ncclTopoPrintRec:308 NCCL INFO + NET[6.2] - NET&#x2F;0-2 (0&#x2F;7f7afb0003797334&#x2F;1&#x2F;6.250000)</p>
+<h1 id="路径展示"><a href="#路径展示" class="headerlink" title="路径展示"></a>路径展示</h1><h1 id="比如：从-GPU-0-80-经过-–PCI-24-CPU-0-ffffffffffffff，可到达-PCI-24-GPU-0-90"><a href="#比如：从-GPU-0-80-经过-–PCI-24-CPU-0-ffffffffffffff，可到达-PCI-24-GPU-0-90" class="headerlink" title="比如：从 GPU&#x2F;0-80 经过 –PCI(24)- CPU&#x2F;0-ffffffffffffff，可到达 PCI(24)- GPU&#x2F;0-90"></a>比如：从 GPU&#x2F;0-80 经过 –PCI(24)- CPU&#x2F;0-ffffffffffffff，可到达 PCI(24)- GPU&#x2F;0-90</h1><p>ncclTopoPrint:319 NCCL INFO &#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;&#x3D;<br>printNodePaths:119 NCCL INFO Paths from GPU&#x2F;0-80 :<br>printNodePaths:136 NCCL INFO  (5000.000000)<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff–PCI(24)- GPU&#x2F;0-90 (24.000000)<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff (24.000000)<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff–PCI(12)- NIC&#x2F;0-0–NET(6.25)- NET&#x2F;0-2 (6.250000)</p>
+<p>printNodePaths:119 NCCL INFO Paths from GPU&#x2F;0-90 :<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff–PCI(24)- GPU&#x2F;0-80 (24.000000)<br>printNodePaths:136 NCCL INFO  (5000.000000)<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff (24.000000)<br>printNodePaths:136 NCCL INFO –PCI(24)- CPU&#x2F;0-ffffffffffffff–PCI(12)- NIC&#x2F;0-0–NET(6.25)- NET&#x2F;0-2 (6.250000)</p>
+<p>printNodePaths:119 NCCL INFO Paths from NET&#x2F;0-2 :<br>printNodePaths:136 NCCL INFO –NET(6.25)- NIC&#x2F;0-0–PCI(12)- CPU&#x2F;0-ffffffffffffff–PCI(24)- GPU&#x2F;0-80 (6.250000)<br>printNodePaths:136 NCCL INFO –NET(6.25)- NIC&#x2F;0-0–PCI(12)- CPU&#x2F;0-ffffffffffffff–PCI(24)- GPU&#x2F;0-90 (6.250000)<br>printNodePaths:136 NCCL INFO –NET(6.25)- NIC&#x2F;0-0–PCI(12)- CPU&#x2F;0-ffffffffffffff (6.250000)<br>printNodePaths:136 NCCL INFO  (5000.000000)<br>NCCL通信算法NCCL 使用 Ring，Tree 等算法在多 GPU 之间进行数据传递。不同的通信算法有对应的适用场景。</p>
+<p>NCCL Ring拓扑计算NCCL Ring 结构顾名思义是将多个 GPU 在逻辑上组织成一个环，从而利用环形拓扑进行数据通信，环形拓扑分为两种场景：</p>
+<ul>
+<li>单物理节点上，只是将本节点内部的多个 GPU 组织为环，即形成拓扑结构：GPU a -  GPU b -  .. -  GPU x -  GPU a</li>
+<li>多机通信场景，则需要在每个节点构造一个从 NIC 到 GPU-X0，再从 GPU-Xn 到 NIC 的拓扑结构，例如：NET n -  GPU a -  GPU b -  .. -  GPU x -  NET n (or m if crossNic)NCCL 有 channel 的概念，这里的一个 channel 对应一个 ring 环。</li>
+</ul>
+<p>NCCL 会尝试 ring 多通道计算，多 channel 的计算逻辑非常复杂。多 channel 的核心作用是可以使得 GPU 利用多 channel 进行数据的并行传输。好比将单车道拓宽为双车道，或者更多车道。但是通道也不是无限扩张，因为每个通道有基础带宽，在通道所经过的路径上，带宽资源也是有限的，NCCL 的目标就是通过多通道无限逼近硬件带宽资源，以求最大化利用。</p>
+<p>通道计算由函数 ncclTopoSearchRec 实现</p>
+<p>ncclCommInitRank<br>    ncclCommInitRankDev<br>        ncclCommInitRankFunc<br>            initTransportsRank<br>                ncclTopoCompute<br>                    ncclTopoSearchRec(struct ncclTopoSystem* system, struct ncclTopoGraph* graph, struct ncclTopoGraph* saveGraph, int* time)<br>如下归纳了 ncclTopoSearchRec 计算通道的算法逻辑（多机场景，只涉及算法主要思想）：</p>
+<p>(1) 给定一个通道基准带宽值（通道有初始基准带宽，基准带宽刚好小于任意 GPU 到任意 NIC 路径之间的最大带宽），基于基准带宽值去搜索通道。<br>(2) 按照 GPU 的顺序，找出所有 GPU 最合适的网卡，返回网卡列表<br>(3) 按照得到的网卡列表，遍历网卡，准备构造 ring 路径。每一个网卡都要参与路径计算<br>    1. 当前被选择的网卡 Xn，因为 graph- nChannels &#x3D; 0，强制从 GPU0 开始计算，如果计算成功，得到一条 ring 路径，此时 graph- nChannels 被加 1<br>        a. 如果当前所有通道的总带宽高于通道数 -1 的总带宽，则新增当前通道，保存到 saveGraph<br>        b. 如果带宽相等情况下，但是当前所有通道的总跳数小于之前的通道总跳数，保存到 saveGraph<br>        c. 如果带宽和跳数条件都不满足，则不会将当前 graph 保存到 saveGraph，但是 graph 内容不变<br>    2. 因为 graph- nChannels 被加 1，开始选择另外一块网卡Xn+1，计算公式：(graph- nChannels+i)%netCount，开始计算新通道（graph- nChannels 会影响网卡的选择，此时是递归计算，是网卡 Xn 计算成功后的递归调用，根据通道被加 1 选择了网卡 Xn+1，而不是大循环遍历到网卡 Xn+1，此时最外层大循环还是网卡 Xn），因为 graph- nChannels !&#x3D; 0，从与当前被选择网卡距离最近的 localGpu（与该 NIC 共享 PCIe root complex 或 NUMA node 的 GPU）开始计算，如果计算成功，得到一条 ring 路径，此时 graph- nChannels 再被加 1，保存策略参考 (3).1.abc<br>    3.按照步骤 (3).2，继续迭代，直至无法再迭代，执行回溯。在递归计算的路径上，都会在通道途经的路径上依次扣减 PCIe 设备间的给定基准带宽值，表示已经占用了一部分带宽资源。当回溯时，再按回溯路径依次恢复 PCIe 设备间的带宽。最后回溯至最外层大循环，即第一次选择网卡 Xn 的位置时，带宽恢复完毕，graph- nChannels 也恢复至0<br>(3) 因为回溯至 Xn，接下来选择 localGpu 再次计算，重复过程 (3).1，只不过变为从 localGpu 开始计算，而不再是 GPU0<br>(4) localGpu 计算完毕后，继续尝试所有可达 GPU 路径计算，再次重复过程 (3).1，只不过变为从 GPU 列表循环开始计算，但是会除去 localGpu，因为上一步计算过了<br>(5) 回到网卡大循环，从下一块网卡，比如网卡 Xn+1 开始，再次重复上述整个过程，从步骤 (3) 开始，只是现在变为大循环网卡 Xn+1 出发，graph- nChannels &#x3D; 0，之前所有 PCIe 设备间被扣减的带宽均已恢复<br>当 ncclTopoSearchRec 完成当前条件设置下的通道搜索，接下来进入如下逻辑：</p>
+<ul>
+<li><p>当计算出的通道数 graph- nChannels 等于 NCCL 允许的最大通道数：graph- maxChannels 时，可以暂时结束搜索，跳转到指定标签 done，准备下一次搜索。暗示计算出来的所有通道在途径的链路上，带宽容量都是可以满足的&#x2F;&#x2F; Optimal solution, stop here<br>if (time &#x3D;&#x3D; -1) goto done;</p>
+</li>
+<li><p>当计算出的通道数小于允许的最大通道数，但是所消耗的总带宽  &#x3D; 总带宽时（所有 GPU 中自身link链路的带宽和，取一个最大值），可以暂时结束搜索，跳转到指定标签 done，准备下一次搜索&#x2F;&#x2F; Optimal solution, stop here<br>if (graph- nChannels*graph- bwInter  &#x3D; system- totalBw) goto done;<br>如果前面两个条件都未满足，进入通道搜索第一阶段：NCCL 尝试降低一些搜索条件去继续搜索 ring channel。</p>
+</li>
+<li><p>例如：在基准带宽基础上逐渐减小带宽值，不断尝试是否可以计算出更多的通道。通道带宽也不能无限小，有一个最小经验值去限制。通过减小通道带宽，并尝试增加通道数的方法，去无限逼近通道路径上的带宽上限。例如：假设一个 path 有 64 GB&#x2F;s 的带宽，按照 18 GB&#x2F;s 的粒度只能找到 3 个 Channel，总带宽是 54 GB&#x2F;s，但是按照 16 GB&#x2F;s 的粒度的话，能够找到 4 个 Channel，刚好利用路径通道的所有带宽</p>
+</li>
+<li><p>当降低搜索条件到极限：speedArray[speedIndex+1] &#x2F; graph- bwInter   .49 不再成立，结束第一个阶段的通道搜索&#x2F;&#x2F; Decrease bw until we find a solution<br>if ((speedIndex   nspeeds-1)    (graph- nChannels &#x3D;&#x3D; 0 || (speedArray[speedIndex+1]&#x2F;graph- bwInter   .49))) {<br>tmpGraph.bwInter &#x3D; tmpGraph.bwIntra &#x3D; speedArray[++speedIndex];<br>goto search;<br>}<br>在以上逻辑完成后，可能会进入通道搜索第二阶段，比如其中有一个条件：(graph- bwIntra    graph- bwInter)  &#x3D; 25.0，需要基准带宽足够大</p>
+</li>
+<li><p>将当前计算得到的通道数翻倍（需要小于允许的 maxChannels），通道基准带宽减半ncclTopoDupChannels(graph, ccMin, ngpus);</p>
+</li>
+<li><p>在带宽减半的基础上，去逐渐反向增加带宽值，不断尝试是否可以计算出带宽更高的总带宽。前提是，在所有通道所经过的路径上，带宽容量都满足。if (graph- pattern &#x3D;&#x3D; NCCL_TOPO_PATTERN_RING) {<br>&#x2F;&#x2F; increase bw for Ring<br>tmpGraph.bwIntra &#x3D; tmpGraph.bwInter &#x3D; speedArray[–speedIndex];<br>goto search;<br>}<br>NCCL 通过暴力搜索方法，不断尝试各种条件，计算出基础带宽值合适，通道数更多，总带宽更大的多通道，目标就是尽最大可能榨干硬件带宽资源。上述逻辑对应日志：</p>
+</li>
+</ul>
+<p>ncclTopoPrintGraph:1201 NCCL INFO Pattern 4, crossNic 0, nChannels 1, bw 6.000000&#x2F;6.000000, type PHB&#x2F;PHB, sameChannels 1</p>
+<h1 id="当前实验环境只计算出一条channel，从-NET-0-2-出发，经过-GPU-0-80，GPU-0-90，回到-NET-0-2"><a href="#当前实验环境只计算出一条channel，从-NET-0-2-出发，经过-GPU-0-80，GPU-0-90，回到-NET-0-2" class="headerlink" title="当前实验环境只计算出一条channel，从 NET&#x2F;0-2 出发，经过 GPU&#x2F;0-80，GPU&#x2F;0-90，回到 NET&#x2F;0-2"></a>当前实验环境只计算出一条channel，从 NET&#x2F;0-2 出发，经过 GPU&#x2F;0-80，GPU&#x2F;0-90，回到 NET&#x2F;0-2</h1><p>ncclTopoPrintGraph:1224 NCCL INFO  0 : NET&#x2F;0-2 GPU&#x2F;0-80 GPU&#x2F;0-90 NET&#x2F;0-2<br>有如下计算得到的 Ring 通道示意图：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/e880e816cd_v2-f6749270066fafdde88769defc92a57f_1440w.jpg" alt="图片"><br>NCCL Tree拓扑介绍NCCL Tree 拓扑也使用 ncclTopoCompute 计算得到，但是 Tree 只能用于 All Reduce 操作。与 ring 一样，一颗 tree 将绑定一个 channel。这里只介绍 tree 拓扑的相关算法概念。NCCL Tree 拓扑也在不断演进，从最初的 Single Binary Tree 演变为 Double Binary Tree，再在 Double Binary Tree 的基础上演变出新的 Split Tree，Balanced Tree。</p>
+<p>Single Binary Tree有如下单二叉树结构：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/eb0ea691f7.jpg" alt="图片"><br>Single Binary Tree 上执行 All Reduce 操作，规约阶段：</p>
+<ul>
+<li><p>叶子节点 1, 3, 5, 7,……，31 分别向自己的父节点：2, 6, 10, 14, 18, 22, 26, 30 发送数据</p>
+</li>
+<li><p>非叶子节点 2, 6, 10, 14, 18, 22, 26, 30 把从子节点收到的数据与本地数据进行规约，再将规约后的数据分别发送给自己的父节点</p>
+</li>
+<li><p>依此类推，直到 root 节点 0 规约完成所有数据，时间开销 <span class="math-tex" data-display="0" data-tex="log_NBroadcast"></span> 阶段：</p>
+</li>
+<li><p>root 节点将规约后的数据广播给自己的子节点 16</p>
+</li>
+<li><p>子节点将收到的数据继续广播给自己的子节点 8，24</p>
+</li>
+<li><p>依次类推，直到所有的子节点都收到 root 节点的规约数据。时间开销 <span class="math-tex" data-display="0" data-tex="log_N"></span>缺点：</p>
+</li>
+<li><p>reduce 和 broadcast 操作在时间线上只能串行执行，需要 root 完成 reduce 后才能进行 broadcast。时间开销比较大</p>
+</li>
+<li><p>叶子节点只有一个 parent 节点，没有 child 节点；非叶子节点虽然有两个 child 节点，但是也只有一个 parent 节点。这种结构会导致带宽浪费Double Binary Tree有如下双二叉树结构：</p>
+</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/61661f1f3f_v2-e07ca462411a553aca4ad8a6edff4b38_1440w.jpg" alt="图片"><br>Double Binary Tree 与 Single Binary Tree 的区别：</p>
+<ul>
+<li><p>Double Binary Tree 基于 Single Binary Tree 的所有节点生成了第二棵单二叉树</p>
+</li>
+<li><p>相对于 Single Binary Tree，在第二棵二叉树中，节点的角色进行了互换，叶子节点变为非叶子节点，非叶子节点转变为叶子节点</p>
+</li>
+<li><p>如此，除了 root 点，任意节点都有了两个 parent 节点，两个 child 节点。root 节点也有了一个 child 和一个 parentDouble Binary Tree 带来的优势：</p>
+</li>
+<li><p>与 Single Binary Tree 形成互补 Tree，通信更加均衡。基本上所有节点都有两个 parent 连接，两个 child 连接</p>
+</li>
+<li><p>增加一个通道，数据可以并行发送和接收，通信时延进一步降低比如执行 All Reduce 操作时，每个节点的数组分别有 2N 个元素，前 N 个元素被映射到 Double Binary Tree 1，剩下的 N 个元素被映射到 Double Binary Tree 2，数据 reduce 操作可以在两棵 Tree 上并行执行，broadcast 阶段也是如此。</p>
+</li>
+</ul>
+<p>Split Tree 和 Balanced TreeSplit Tree 和 Balanced Tree 本质上也都是 Double Binary Tree。但是都在 Double Binary Tree 基础上做了相应变化。</p>
+<p>这里需要澄清一个概念，在多机通信时，每个物理节点会选取其中一些节点作为与外部通信的节点；在物理节点内部，GPU 节点之间退化为链路结构。比如现在有 4 个物理节点，每个节点都有 8 个 GPU：</p>
+<h1 id="node1-的-GPU-编号"><a href="#node1-的-GPU-编号" class="headerlink" title="node1 的 GPU 编号"></a>node1 的 GPU 编号</h1><p>7- 6- 5- 4- 3- 2- 1- 0</p>
+<h1 id="node2-的-GPU-编号"><a href="#node2-的-GPU-编号" class="headerlink" title="node2 的 GPU 编号"></a>node2 的 GPU 编号</h1><p>15- 14- 13- 12- 11- 10- 9- 8</p>
+<h1 id="node3-的-GPU-编号"><a href="#node3-的-GPU-编号" class="headerlink" title="node3 的 GPU 编号"></a>node3 的 GPU 编号</h1><p>23- 22- 21- 20- 19- 18- 17- 16</p>
+<h1 id="node4-的-GPU-编号"><a href="#node4-的-GPU-编号" class="headerlink" title="node4 的 GPU 编号"></a>node4 的 GPU 编号</h1><p>31- 30- 29- 28- 27- 26- 25- 24<br>那么对于普通 Double Binary Tree，有如下两棵树形结构：</p>
+<ul>
+<li><p>Tree1 中 GPU-8 和 GPU-24 为叶子节点，GPU-16 和 GPU-0 为非叶子节点{8, 24} -  16 -  0</p>
+</li>
+<li><p>Tree2 中 GPU-0 和 GPU-16 为叶子节点，GPU-8 和 GPU-24 为非叶子节点。相对于 Tree 1，节点角色已经互换{0, 16} -  8 -  24<br>Double Binary Tree 1 如下图所示：</p>
+</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/3fa60c46e8_v2-c059ff742dd7d432102317a43d645f98_1440w.jpg" alt="图片"><br>Double Binary Trees 2 如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/f3004cf4de.jpg" alt="图片"><br>NCCL 对 Double Binary Tree 的定义：</p>
+<p>#define NCCL_TOPO_PATTERN_TREE 3            &#x2F;&#x2F; All NIC traffic going to&#x2F;from the same GPU<br>对于 Split Tree，有如下两棵树形结构：</p>
+<ul>
+<li><p>Tree1 中 GPU-8 和 GPU-24 为子节点，GPU-17 为 parent 节点， GPU-16 为 GPU-1 的子节点{8, 24} -  {17, 16} -  0</p>
+</li>
+<li><p>Tree2 中 GPU-0 和 GPU-16 为子节点，GPU-9 为 parent 节点， GPU-8 为 GPU-25 的子节点{0, 16} -  {9, 8} -  24<br>Split Tree 1 如下图所示：</p>
+</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/a7e8f010bc.jpg" alt="图片"><br>Split Tree 2 如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/a85371739f_v2-59838b6fa93533119932aac18c7c0186_1440w.jpg" alt="图片"><br>NCCL 对 Split Tree 的定义：</p>
+<p>#define NCCL_TOPO_PATTERN_SPLIT_TREE 2      &#x2F;&#x2F; Spread NIC traffic between two GPUs (Tree parent on first GPU, tree children on the second GPU)<br>带来的优势：</p>
+<ul>
+<li><p>GPU 不再是单点热点。不再是每个节点的 first GPU 承担全部工作，其它 GPU 也会分担一些计算任务  </p>
+</li>
+<li><p>例如 Tree1 中，GPU-1 承担了子节点的 reduce 计算，而不再是 GPU-0 既要承担全部 reduce，又要执行 broadcast</p>
+</li>
+<li><p>同理，Tree1 中 GPU-17，也为 GPU-16 分担了一些计算任务</p>
+</li>
+<li><p>不再是同一个 GPU 同时处理 RX&#x2F;TX 流量。NIC 的 ingress 和 egress，落在了不同的 GPU 上，避免带宽下降（虽然是全双工，但实际上 RX&#x2F;TX同时发生时，容易出现Copy Engine，arbitration争抢，AI说的）  </p>
+</li>
+<li><p>例如 Tree1 中，reduce 操作时，GPU-17 只接收，GPU-16 只发送</p>
+</li>
+</ul>
+<p>对于 Balanced Tree，有如下两棵树形结构：</p>
+<ul>
+<li><p>Tree1 中 GPU-8 和 GPU-24 为子节点，GPU-17 为 GPU-24 的 parent 节点， GPU-16 为 GPU-8 的 parent 节点{8, 24} -  {17, 16} -  0</p>
+</li>
+<li><p>Tree2 中 GPU-0 和 GPU-16 为子节点，GPU-9 为 GPU-16 的 parent 节点， GPU-8 为 GPU-0 的 parent 节点{0, 16} -  {9, 8} -  24<br>Balanced Tree 1 如下图所示：</p>
+</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/440f12303f.jpg" alt="图片"><br>Balanced Tree 2 如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/f0b62b8b41_v2-7371d9ddbad00ff2aba6ad591d1d7715_1440w.jpg" alt="图片"><br>NCCL 对 Balanced Tree 的定义：</p>
+<p>#define NCCL_TOPO_PATTERN_BALANCED_TREE 1   &#x2F;&#x2F; Spread NIC traffic between two GPUs (Tree parent + one child on first GPU, second child on second GPU)<br>带来的优势：流量更加负载均衡，NIC 流量分摊到多个 GPU（流量送到多个 GPU，比流量送到同一个 GPU 要更容易吃满 NIC 带宽，AI说的）；两个 parent 节点分别处理不同 child 节点的流量。</p>
+<p>NCCL通信算法的选择NCCL 会根据通信操作类型、数据大小、GPU&#x2F;节点数量、底层网络拓扑等自动选择最优算法。如下为 Ring 和 Tree 算法的一些对比差异：</p>
+<p>特性Ring 算法Tree 算法通信步数O(N)O(log N)带宽效率高（接近最优）中等（根节点易成瓶颈）延迟较高较低适用操作AllReduce（主流）Broadcast, Reduce, AllReduce适用规模小 &#x2F; 中规模（节点少）大规模（节点多）在链接：<a target="_blank" rel="noopener" href="https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4/">https://developer.nvidia.com/blog/massively-scale-deep-learning-training-nccl-2-4/</a> 中，通过 All Reduce 操作，比较了 Ring 和 Tree 的时延和带宽差异，在大规模集群场景，Tree 的时延是显著低于 Ring 算法的。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/bb58c57aa2_v2-968aa6f575f4b49eaf83a9f74dc3c438_1440w.jpg" alt="图片"><br>NCCL 多节点之间的 Channel 连接NCCL 在为每个 rank 计算完通道后，接下来就要将多机之间的 channel 进行连接，在多机之间形成逻辑上的通信路径。这里只涉及 Ring channel 的相关逻辑。</p>
+<p>首先设置当前 rank 计算得到的通道相关信息，例如通道数，机间带宽等。</p>
+<p>NCCLCHECKGOTO(ncclCalloc( allGather3Data, nranks), ret, fail);</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="for (int a=0; a NCCL_NUM_ALGORITHMS; a++) {"></span><br>    allGather3Data[rank].graphInfo[a].pattern &#x3D; graphs[a]- pattern;<br>    allGather3Data[rank].graphInfo[a].nChannels &#x3D; graphs[a]- nChannels;<br>    allGather3Data[rank].graphInfo[a].sameChannels &#x3D; graphs[a]- sameChannels;<br>    allGather3Data[rank].graphInfo[a].bwIntra &#x3D; graphs[a]- bwIntra;<br>    allGather3Data[rank].graphInfo[a].bwInter &#x3D; graphs[a]- bwInter;<br>    allGather3Data[rank].graphInfo[a].typeIntra &#x3D; graphs[a]- typeIntra;<br>    allGather3Data[rank].graphInfo[a].typeInter &#x3D; graphs[a]- typeInter;<br>    allGather3Data[rank].graphInfo[a].crossNic &#x3D; graphs[a]- crossNic;<br>  }<br>设置当前 rank 的具体通道信息：</p>
+<ul>
+<li><p>ringRecv[c] 表示：表示当前 ring channel c 的第一个接收数据的 rank id</p>
+</li>
+<li><p>ringSend[c] 表示：表示当前 ring channel c 的最后一个 rank id</p>
+</li>
+<li><p>ringPrev[c] 表示：当前 rank 的前驱 rank id</p>
+</li>
+<li><p>ringNext[c] 表示：当前 rank 的后继 rank <span class="math-tex" data-display="0" data-tex="idncclResult_t"></span> ncclTopoPreset(struct ncclComm* comm, struct ncclTopoGraph graphs, struct ncclTopoRanks* topoRanks) {<br>……<br>for (int i&#x3D;0; i localRanks; i++) {<br>  if (ringIntra[i] &#x3D;&#x3D; rank) {<br>topoRanks- ringRecv[c] &#x3D; ringIntra[0];<br>topoRanks- ringSend[c] &#x3D; ringIntra[localRanks-1];<br>topoRanks- ringPrev[c] &#x3D; (i &#x3D;&#x3D; 0) ? -1 : ringIntra[i-1];<br>topoRanks- ringNext[c] &#x3D; (i &#x3D;&#x3D; localRanks-1) ? -1 : ringIntra[i+1];<br>  }<br>……<br>}<br>接下来通过控制通道交换所有 rank 的通道信息，目的：</p>
+</li>
+<li><p>对齐通道数和通信带宽</p>
+</li>
+<li><p>统一多机通信算法等bootstrapAllGather(comm- bootstrap, allGather3Data, sizeof(*allGather3Data))</p>
+<p>for (int i&#x3D;0; i nranks; i++) {<br>  allTopoRanks[i] &#x3D;  allGather3Data[i].topoRanks;<br>  &#x2F;&#x2F; Make sure we align all ranks so that the tuning is consistent across ranks</p>
+</li>
+</ul>
+<p><span class="math-tex math-display" data-display="1" data-tex="for (int a=0; a NCCL_NUM_ALGORITHMS; a++) {"></span><br>      graphs[a]- nChannels &#x3D; std::min(allGather3Data[i].graphInfo[a].nChannels, graphs[a]- nChannels);<br>      graphs[a]- sameChannels &#x3D; std::min(allGather3Data[i].graphInfo[a].sameChannels, graphs[a]- sameChannels);<br>      graphs[a]- bwIntra &#x3D; std::min(allGather3Data[i].graphInfo[a].bwIntra, graphs[a]- bwIntra);<br>      graphs[a]- bwInter &#x3D; std::min(allGather3Data[i].graphInfo[a].bwInter, graphs[a]- bwInter);<br>      graphs[a]- typeIntra &#x3D; std::max(allGather3Data[i].graphInfo[a].typeIntra, graphs[a]- typeIntra);<br>      graphs[a]- typeInter &#x3D; std::max(allGather3Data[i].graphInfo[a].typeInter, graphs[a]- typeInter);<br>      graphs[a]- crossNic &#x3D; std::max(allGather3Data[i].graphInfo[a].crossNic, graphs[a]- crossNic);<br>    }<br><span class="math-tex math-display" data-display="1" data-tex="comm- maxTreePattern = std::max(comm- maxTreePattern, allGather3Data[i].graphInfo[NCCL_ALGO_TREE].pattern);"></span><br>  }<br>信息交换并对齐后，接下来就开始跨节点合并通道，实现多机间的逻辑 ring 连接。</p>
+<p>这里需要提到一个通信优化： 多机间 ring 通道通信，NCCL 将奇数 node 节点的奇数通道，偶数通道使用的网卡进行交换，避免跨轨通信。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/221e77402e_v2-8722e022f037e873cffcd2f2eebc10d1_1440w.jpg" alt="图片"><br>当 NCCL_CROSS_NIC &#x3D; 2（default），且节点有多块网卡，并计算出多 channel 时，NCCL 会使奇偶通道交替使用 NIC，实现流量负载均衡（NET0 和 NET1都实现收发），例如：</p>
+<h1 id="channel-0"><a href="#channel-0" class="headerlink" title="channel 0"></a>channel 0</h1><p>NET 0 -  GPU a -  GPU b -  .. -  GPU x -  NET 1</p>
+<h1 id="channel-1"><a href="#channel-1" class="headerlink" title="channel 1"></a>channel 1</h1><p>NET 1 -  GPU a -  GPU b -  .. -  GPU x -  NET 0<br>对于 channel 0，NCCL 会在所有节点上，都使用 NET 0 收，NET 1 发，那么流量到达 node-1 时，将会由 node-1 的 NET 0 收，造成了跨轨通信。NCCL 为了避免跨轨通信，将奇数 node 的奇偶通道互换，实现同轨通信。例如 node-0 使用 NET 1 发送时，node-1 实现通过 NET 1 接收数据。</p>
+<p>&#x2F;&#x2F; Alternate rings to avoid crossing rails.<br>  &#x2F;&#x2F; CrossNic values could be not the same on all nodes as it depends on the number of net devs and the NVLink bandwidth.<br>  &#x2F;&#x2F; Therefore, it’s only done if the rank obtained a solution with crossNic&#x3D;2.<br>  for (int r &#x3D; 0; r   comm- nRanks; r++) {<br>    if (allTopoRanks[r]- crossNicRing &#x3D;&#x3D; 2    (nChannels % 2) &#x3D;&#x3D; 0    (comm- rankToNode[r] % 2) &#x3D;&#x3D; 1) {<br>      &#x2F;&#x2F; Exchange rings<br>      for (int c&#x3D;0; c nChannels; c+&#x3D;2) {<br>        exchangeValues(allTopoRanks[r]- ringRecv+c, allTopoRanks[r]- ringRecv+($c^1$));<br>        exchangeValues(allTopoRanks[r]- ringSend+c, allTopoRanks[r]- ringSend+($c^1$));<br>        exchangeValues(allTopoRanks[r]- ringPrev+c, allTopoRanks[r]- ringPrev+($c^1$));<br>        exchangeValues(allTopoRanks[r]- ringNext+c, allTopoRanks[r]- ringNext+($c^1$));<br>      }<br>    }<br>  }<br>接下来就是通过 connectRings，将多机间的 ring 连接起来，分别设置每个 rank 的前驱和后继，实现多机间 ring 的连接。</p>
+<p>static <span class="math-tex" data-display="0" data-tex="ncclResult_t"></span> connectRings(struct ncclComm* comm, int* ringRecv, int* ringSend, int* ringPrev, int* ringNext) {<br>  ……<br>  for (int c&#x3D;0; c nChannels; c++) {<br>    int* recv &#x3D; ringRecv+c<em>comm- nNodes;<br>    int</em> send &#x3D; ringSend+c<em>comm- nNodes;<br>    int</em> prev &#x3D; ringPrev+c<em>comm- nRanks;<br>    int</em> next &#x3D; ringNext+c*comm- nRanks;<br>    for (int n&#x3D;0; n nNodes; n++) {<br>      int recvRank &#x3D; recv[n];<br>      int prevSendRank &#x3D; send[(n-1+nNodes)%nNodes];<br>      prev[recvRank] &#x3D; prevSendRank;<br>      int sendRank &#x3D; send[n];<br>      int nextRecvRank &#x3D; recv[(n+1)%nNodes];<br>      next[sendRank] &#x3D; nextRecvRank;<br>    }<br>  }<br>  ……<br>}<br>按照当前实验环境，两个 node，每个 node 分别两块 GPU，上述 ring 连接逻辑对应日志如下：</p>
+<h1 id="rank-0-1"><a href="#rank-0-1" class="headerlink" title="rank 0"></a>rank 0</h1><h1 id="3为前驱，1为后继"><a href="#3为前驱，1为后继" class="headerlink" title="3为前驱，1为后继"></a>3为前驱，1为后继</h1><p>Ring 00 : 3 -  0 -  1</p>
+<h1 id="rank-1-1"><a href="#rank-1-1" class="headerlink" title="rank 1"></a>rank 1</h1><h1 id="0为前驱，2为后继"><a href="#0为前驱，2为后继" class="headerlink" title="0为前驱，2为后继"></a>0为前驱，2为后继</h1><p>Ring 00 : 0 -  1 -  2</p>
+<h1 id="rank-2-1"><a href="#rank-2-1" class="headerlink" title="rank 2"></a>rank 2</h1><h1 id="1为前驱，3为后继"><a href="#1为前驱，3为后继" class="headerlink" title="1为前驱，3为后继"></a>1为前驱，3为后继</h1><p>Ring 00 : 1 -  2 -  3</p>
+<h1 id="rank-3-1"><a href="#rank-3-1" class="headerlink" title="rank 3"></a>rank 3</h1><h1 id="2为前驱，0为后继"><a href="#2为前驱，0为后继" class="headerlink" title="2为前驱，0为后继"></a>2为前驱，0为后继</h1><p>2 -  3 -  0<br>NCCL 初始化的目的，可以引用如下示意图来概括：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/f67fbb5010_v2-2ebd572dbea487cd1bdf8f317992df21_1440w.jpg" alt="图片"><br>初始化总结基于现有测试环境，以上内容从源码层面分析了 NCCL 的初始化关键流程。包括：</p>
+<ul>
+<li>网络插件初始化。主要涉及 InfiniBand，或者基于 TCP&#x2F;IP 的 Socket 网络插件的选择。</li>
+<li>NCCL 控制环的建立。主要涉及 Unique Id 的产生和用途，以及所有 rank 组成控制面环形拓扑的相关流程。</li>
+<li>PCIe 设备发现。记录从 GPU&#x2F;NIC 出发，直至归属 CPU 这条物理 PCIe 链路上有哪些 PCIe 设备，并生成从 GPU&#x2F;NIC 至 CPU 链路的 PCIe XML 链路拓扑。</li>
+<li>PCIe 设备间建图。PCIe 设备之间的物理链路关系是事实存在的，但是 NCCL 需要将这些链路关系建立到自身的数据结构中，目的是后续 channel 的计算服务。</li>
+<li>PCIe 设备间最优可达路径计算。基于 PCIe 建图，NCCL 拥有 PCIe 设备间的连关系。在此基础上，NCCL 使用 BFS 算法，计算任意 PCIe 设备之间的最优可达路径，即跳数最少，带宽最大的可达路径。</li>
+<li>设备内部基于 Ring，Tree 通信算法的 channel 计算。在路径带宽允许的情况下，NCCL 会尽最大可能计算出同一种通信算法的更多通信通道，从而尽可能榨干硬件带宽资源。</li>
+<li>多机间 Ring，Tree 通道的连接。在多级多卡之间，协商出最终可通信的逻辑算法拓扑。</li>
+<li>也分析了 NCCL tree 由 Double Binary Tree 到 Split Tree，再到 Balanced Tree 的演进和优化思想截至本篇文章发布的时间点，可能是读者们能搜到的有关 NCCL 初始化介绍最全面和详细的文章了。</li>
+</ul>
+<p>以上内容是基于源码学习后，再纯手工逐字撰写，包括很多配图的原创。但是，文章也肯定存在很多错误和疏漏之处，也请大家拍砖！</p>
+<p>博客园同号：T-BARBARIANS，欢迎访问！</p>
+<p>送礼物</p>
+<p>还没有人送礼物，鼓励一下作者吧</p>
+<p>编辑于 2026-03-04 14:27・德国<br>NCCL</p>
+<p>集合通信库</p>
+<p>编程新手如何系统学习数据结构与算法？<br>你好，这里是汉码未来。这确实是编程核心基础，但知识体系庞大、概念抽象，初学者若方法不当，极易陷入“看了就忘，学了不会用”的循环。结合我们多年在培训中积累的经验，为你梳理一…你好，这里是汉码未来。这确实是编程核心基础，但知识体系庞大、概念抽象，初学者若方法不当，极易陷入“看了就忘，学了不会用”的循环。结合我们多年在培训中积累的经验，为你梳理一…</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-03-04-nccl-init-flow-source-analysis/asset/e9c1747c1e_v2-5d11ce4f5cbc3d9f002b4b1d00ceb139.webp" alt="图片"><br>汉码未来</p>
+<p>100+热议</p>
+<p>​赞同 13​​添加评论​44 ​喜欢​分享</p>
+<p>​申请转载​​</p>
+<h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
+<li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2012195608241382214">https://zhuanlan.zhihu.com/p/2012195608241382214</a></li>
+</ul>
+
+  </div>
+
+  
+
+  
+<section class="article__links" aria-label="链接统计">
+  <section class="links-panel" id="backlinks" aria-labelledby="backlinks-head">
+    <div class="links-panel__head" id="backlinks-head">
+      <span class="links-panel__title">链入页面</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">暂无其他页面链接到这里。</p>
+    
+  </section>
+
+  <section class="links-panel" id="outlinks" aria-labelledby="outlinks-head">
+    <div class="links-panel__head" id="outlinks-head">
+      <span class="links-panel__title">链出页面</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">本页没有链出到其他条目。</p>
+    
+  </section>
+
+  <section class="links-panel links-panel--broken" id="broken-links" aria-labelledby="broken-head">
+    <div class="links-panel__head" id="broken-head">
+      <span class="links-panel__title">断链</span>
+      <span class="links-panel__count">0</span>
+    </div>
+    
+    <p class="links-panel__empty">没有断链，所有链接均有效。</p>
+    
+  </section>
+</section>
+
+  
+
+
+
+  <footer class="article__footer" id="page-footer">
+    <p class="article__footer-line">本页面最后修改于 Wed Dec 02。</p>
+    <p class="article__footer-line">
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
+    </p>
+    
+  </footer>
+</article>
+
+    </main>
+  </div>
+
+  
+<footer class="wiki-footer" role="contentinfo">
+  <div class="wiki-footer__inner">
+    <div class="wiki-footer__brand-col">
+      <p class="wiki-footer__brand">HexWiki</p>
+      <p class="wiki-footer__text">除非另有说明，本站内容均采用 CC BY-SA 4.0 许可协议授权。</p>
+      <p class="wiki-footer__license">
+        <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">CC BY-SA 4.0</a>
+      </p>
+    </div>
+    <nav class="wiki-footer__links" aria-label="工具">
+      
+      
+      <a class="wiki-footer__link" href="/hexowiki/collections/">文档库</a>
+      <a class="wiki-footer__link" href="/hexowiki/tags/">标签</a>
+      <a class="wiki-footer__link" href="/hexowiki/archives/">归档</a>
+      
+    </nav>
+    <p class="wiki-footer__meta">由 <a href="https://hexo.io" rel="noopener" target="_blank">Hexo</a> 生成 · HexWiki 主题</p>
+  </div>
+</footer>
+
+  
+
+<div class="rag-chat" data-rag data-api="http://192.168.10.17:8787/api/rag/chat" data-search="/hexowiki/wiki-search.json?v=0.3.9" data-title="知识库问答">
+  <button class="rag-chat__launcher" type="button" data-rag-open aria-controls="rag-chat-panel" aria-expanded="false" title="知识库问答">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M4 5.5h16v11H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M8 10h8M8 13.2h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <span>问答</span>
+  </button>
+
+  <section class="rag-chat__panel" id="rag-chat-panel" data-rag-panel role="dialog" aria-modal="false" aria-label="知识库问答" hidden>
+    <header class="rag-chat__header">
+      <div class="rag-chat__heading">
+        <span class="rag-chat__dot" aria-hidden="true"></span>
+        <div>
+          <strong>知识库问答</strong>
+          <span>基于本站文档检索并生成回答</span>
+        </div>
+      </div>
+      <button class="rag-chat__close" type="button" data-rag-close aria-label="关闭问答" title="关闭">
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="m4 4 12 12M16 4 4 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div class="rag-chat__messages" data-rag-messages role="log" aria-live="polite" aria-relevant="additions text">
+      <div class="rag-chat__welcome" data-rag-welcome>
+        <p>问一个关于知识库的问题。我会先在站内检索相关段落，再让本地模型据此回答。</p>
+        <div class="rag-chat__suggestions">
+          <button type="button" data-rag-suggest>RAG 和向量数据库有什么关系？</button>
+          <button type="button" data-rag-suggest>总结一下 RAG 的核心流程</button>
+          <button type="button" data-rag-suggest>Stable Diffusion 的采样过程是什么？</button>
+        </div>
+      </div>
+    </div>
+
+    <form class="rag-chat__form" data-rag-form>
+      <label class="visually-hidden" for="rag-chat-input">输入问题</label>
+      <textarea class="rag-chat__input" id="rag-chat-input" data-rag-input rows="1" maxlength="2000" placeholder="问知识库里的任何内容…（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+      <button class="rag-chat__send" type="submit" data-rag-send>
+        <span data-rag-send-label>发送</span>
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <path d="m3 10 13-6-3.2 12-3.1-4.4L3 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </form>
+    <p class="rag-chat__status" data-rag-status>回答由本地模型生成，可能有误；请以原文为准。</p>
+  </section>
+</div>
+
+
+  
+<script src="/hexowiki/js/app.js?v=0.3.9" defer></script>
+
+<script src="/hexowiki/js/rag.js?v=0.3.9" defer></script>
+
+
+<script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
+
+
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
+
+
+</body>
+</html>

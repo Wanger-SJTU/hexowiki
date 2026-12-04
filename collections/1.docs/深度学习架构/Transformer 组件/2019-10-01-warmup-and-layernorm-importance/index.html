@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +257,30 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Transformer中的warm-up与LayerNorm">Transformer中的warm-up与LayerNorm</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Post-LN-Transformer与Pre-LN-Transformer">Post-LN Transformer与Pre-LN Transformer</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Post-LN-Transformer中warm-up的重要性">Post-LN Transformer中warm-up的重要性</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#一窥Transformer训练的初始阶段">一窥Transformer训练的初始阶段</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#在Pre-LN-Transformer中去掉warm-up">在Pre-LN Transformer中去掉warm-up</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#小结">小结</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,46 +294,40 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: warm-up、LayerNorm、训练稳定性、香侬科技、梯度爆炸 ｜ 主题：深度学习架构&#x2F;Transformer 组件 ｜ 摘要：香侬读经典篇——Warm-up 与 LayerNorm 对 Transformer 训练稳定性的关键作用及梯度爆炸机理分析（2019 考古）。 ｜ 联系：Transformer 组件目录的训练稳定性考古篇——与 mHC（归一化约束创新）、QKNorm（RoPE kernel 中的归一化）、从零自注意力（组件实现）构成「稳定性-归一化-实现」；2019 年视角与现代训练 Recipe（当代实践）成六年对照。</p>
 </blockquote>
-<p>香侬读 | Transformer中warm-up和LayerNorm的重要性探究<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/3710060fb9.jpg" alt="图片"><br>香侬科技</p>
-<p>用AI技术定义产业智能融合发展新范式</p>
-<p>已关注<br>收录于 · 好文</p>
-<p>sonta、杨木易 等 531 人赞同了该文章</p>
-<p>论文标题：On Layer Normalization in the Transformer Architecture</p>
-<p>论文链接：<a target="_blank" rel="noopener" href="https://openreview.net/forum?id=B1x8anVFPr">https://openreview.net/forum?id=B1x8anVFPr</a></p>
-<p>论文作者：Anonymous</p>
-<p>收录情况：Under Blind Submission for ICLR 2020</p>
-<p>祝同学们国庆节快乐！这是国庆节前的最后一次“香侬读”，这次我选取了ICLR2020投稿论文中的一篇，探究Transformer中warm-up和Layer normalization的重要性，比较偏实验和理论，希望可以给大家带来启发！（微信明天发，明天发）</p>
-<p>Transformer中的warm-up与LayerNorm之前知乎上有一个问题：神经网络中 warmup 策略为什么有效；有什么理论解释么？在这个问题下，由于理论解释的缺乏，通过现有的一些文章，我将（可能的）原因归结为两点：（1）减缓模型在初始阶段对mini-batch的提前过拟合现象，保持分布的平稳；（2）保持模型深层的稳定性。本文从一个新的观点解释warm-up：和Layer Norm有关。而且在另一个问题：为什么Transformer 需要进行 Multi-head Attention？我也提到，Transformer中的初始化其实相当有探索空间。本文正是将这两个问题联系了起来。</p>
-<p>我们知道，在原始的Transformer中，Layer Norm在跟在Residual之后的，我们把这个称为Post-LN Transformer；而且用Transformer调过参的同学也知道，Post-LN Transformer对参数非常敏感，需要很仔细地调参才能取得好的结果，比如必备的warm-up学习率策略，这会非常耗时间。</p>
-<p>所以现在问题来了，为什么warm-up是必须的？能不能把它去掉？本文的出发点是：既然warm-up是训练的初始阶段使用的，那肯定是训练的初始阶段优化有问题，包括模型的初始化。从而，作者发现，Post-LN Transformer在训练的初始阶段，输出层附近的期望梯度非常大，所以，如果没有warm-up，模型优化过程就会炸裂，非常不稳定。这一发现之前总结的2点原因完全符合，使用warm-up既可以保持分布的平稳，也可以保持深层的稳定。既然如此，本文作者尝试把Layer Norm换个位置，比如放在Residual的过程之中（称为Pre-LN Transformer），再观察训练初始阶段的梯度变化，发现比Post-LN Transformer不知道好到哪里去了，甚至不需要warm-up，从而进一步减少训练时间，这一结果的确令人震惊。</p>
+<p><strong>论文标题</strong>：On Layer Normalization in the Transformer <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=Architecture&zhida_source=entity">Architecture</a></p>
+<p><strong>论文链接</strong>：<a href="https://link.zhihu.com/?target=https://openreview.net/forum?id=B1x8anVFPr">https://openreview.net/forum?id=B1x8anVFPr</a></p>
+<p><strong>论文作者</strong>：Anonymous</p>
+<p><strong>收录情况</strong>：Under Blind Submission for ICLR 2020</p>
+<hr>
+<p>祝同学们国庆节快乐！这是国庆节前的最后一次“香侬读”，这次我选取了ICLR2020投稿论文中的一篇，探究Transformer中<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=warm-up&zhida_source=entity">warm-up</a>和Layer <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=normalization&zhida_source=entity">normalization</a>的重要性，比较偏实验和理论，希望可以给大家带来启发！（微信明天发，明天发）</p>
+<h2 id="Transformer中的warm-up与LayerNorm"><a href="#Transformer中的warm-up与LayerNorm" class="headerlink" title="Transformer中的warm-up与LayerNorm"></a>Transformer中的warm-up与<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=LayerNorm&zhida_source=entity">LayerNorm</a></h2><p>之前知乎上有一个问题：<a target="_blank" rel="noopener" href="https://www.zhihu.com/question/338066667/answer/771252708">神经网络中 warmup 策略为什么有效；有什么理论解释么？</a>在这个问题下，由于理论解释的缺乏，通过现有的一些文章，我将（可能的）原因归结为两点：（1）减缓模型在初始阶段对mini-batch的提前过拟合现象，保持分布的平稳；（2）保持模型深层的稳定性。本文从一个新的观点解释warm-up：和Layer Norm有关。而且在另一个问题：<a target="_blank" rel="noopener" href="https://www.zhihu.com/question/341222779/answer/814111138">为什么Transformer 需要进行 Multi-head Attention？</a>我也提到，Transformer中的初始化其实相当有探索空间。本文正是将这两个问题联系了起来。</p>
+<p>我们知道，在原始的Transformer中，Layer Norm在跟在<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=Residual&zhida_source=entity">Residual</a>之后的，我们把这个称为<code>Post-LN Transformer</code>；而且用Transformer调过参的同学也知道，<code>Post-LN Transformer</code>对参数非常敏感，需要很仔细地调参才能取得好的结果，比如必备的warm-up学习率策略，这会非常耗时间。</p>
+<p>所以现在问题来了，为什么warm-up是必须的？能不能把它去掉？本文的出发点是：既然warm-up是训练的初始阶段使用的，那肯定是训练的初始阶段优化有问题，包括模型的初始化。从而，作者发现，<code>Post-LN Transformer</code>在训练的初始阶段，输出层附近的期望梯度非常大，所以，如果没有warm-up，模型优化过程就会炸裂，非常不稳定。这一发现之前总结的2点原因完全符合，使用warm-up既可以保持分布的平稳，也可以保持深层的稳定。既然如此，本文作者尝试把Layer Norm换个位置，比如放在Residual的过程之中（称为<code>Pre-LN Transformer</code>），再观察训练初始阶段的梯度变化，发现比<code>Post-LN Transformer</code>不知道好到哪里去了，甚至不需要warm-up，从而进一步减少训练时间，这一结果的确令人震惊。</p>
 <p>下图是两种结构的示意图，相当直观：</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/eb3c1a9129_v2-a3eb94f891a5e84f2c99dba368ea0c47_1440w.jpg" alt="图片"><br>Post-LN Transformer与Pre-LN Transformer为了之后叙述方便，我们还是先约定一些记号。我们还是用Q,K,V,W^{Q&#x2F;K&#x2F;V&#x2F;O}_k,h_i,W^{1&#x2F;2},b^{1&#x2F;2}表示参数，用\text{head}_k,\text{FFN},\text{Concat},\text{Attention},\text{Multi-head}表示大家熟知的操作。用\text{LN}(v)&#x3D;\gamma\frac{v-\mu}{\sigma}+\beta表示LayerNorm操作。Post-LN Transformer和Pre-LN Transformer还是参考上图，可以用这些记号表示，就不多赘述了。</p>
-<p>Post-LN Transformer中warm-up的重要性Transformer中的warm-up可以看作学习率\text{lr}随迭代数t的函数： </p>
-<p>\text{lr}(t)&#x3D;\frac{t}{T_{\text{warmup}}}\text{lr}<em>{\text{max}},t\le T</em>{\text{warmup}}</p>
-<p>之后，学习率会以某种方式（线性或其他）递减，这里我们只关心warm-up阶段。可以看到，学习率从0开始增长，经过T_{\text{warmup}}次迭代达到最大。</p>
-<p>下面，我们在IWSLT14 De-En数据集上研究两个问题：（1）是否warm-up必要，（2）是否T_{\text{warmup}}的设置很重要。对第一个问题，我们分别用Adam和SGD训练模型，并且分别看保留和移除warm-up的效果。对Adam，设置\text{lr}<em>\text{max}&#x3D;5e^{-4},1e^{-3}，对SGD，设置\text{lr}</em>\text{max}&#x3D;5e^{-3},1e^{-3}。当使用warm-up时，T_{\text{warmup}}&#x3D;4000。对第二个问题，分别设置T_{\text{warmup}}&#x3D;1&#x2F;500&#x2F;4000，并且只使用Adam及其设置。</p>
-<p>下图是相关结果。可以看到，无论对Adam还是SGD，warm-up都相当必要，没有warm-up，结果瞬间爆炸。而且，T_{\text{warmup}}实际上还是有影响（至少对Adam）。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/ba55b2f72d_v2-2b004d9e18cc8959792d2af34db5906b_1440w.jpg" alt="图片"><br>从上面的实验可以得出：（1）warm-up的使用增加了训练时间；（2）在训练的开始阶段，loss很大，一开始使用大学习率对模型是毁灭性的打击。（Liu et al. 2019a）认为warm-up对Adam而言非常重要，因此提出了RAdam，但是这里的结果表明，warm-up对SGD同样非常重要，并不是Adam的“宠妃”。</p>
-<p>一窥Transformer训练的初始阶段上面的发现启发我们去探究模型训练的初始阶段发生了什么。这一部分大多是理论证明，我们略去表述和证明，只讲与之相关的结论，有兴趣的同学可以参考原文学习一个（其实是公式太多人有点懒）。注意到这里使用的是Xavier Gaussian分布，而在Transformer原文里使用的是Xavier Uniform。</p>
-<p>定理1（Transformer最后一个FFN层的梯度） 告诉我们，Post-LN Transformer最后一个FFN层的梯度是O(d\sqrt{\ln d})的，和L无关，而对Pre-LN Transformer，是O(d\sqrt{\frac{\ln d}{L}})的，小得多。</p>
-<p>然后引理1，引理2，引理3 又告诉我们，LayerNorm的确会normalize梯度。在Post-LN Transformer中，输入到最后一层LN的scale是与L无关的，因此最后一层的梯度也是与L无关的；而在Pre-LN Transformer中，输入到最后一层的LN的scale是随L线性增长的，因此梯度将会以\sqrt{L}的比例normalized。</p>
-<p>现在我们要扩展到每一层。这里的主要结论是：Post-LN Transformer的梯度范数在输出层附近很大，因此很可能随着BP的进行梯度越来越小。相反，Pre-LN Transformer在每层的梯度范数都近似不变（证明在Appendix F）。</p>
-<p>下面我们又以IWSLT14 De-En数据集为例实验，实验设置同上。我们计算不同阶段、不同参数的梯度期望值，结果如下。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/f9cd08f94d.jpg" alt="图片"></p>
-<p>可以看到，实验结果验证了上述的推论。而且，注意图中的绿色部分（真的有，不是忘了画！），非常小，这时候可以用大学习率训练。这说明了，warm-up的确有助于训练的稳定性。那么，用Pre-LN Transformer能不能去掉warm-up呢，在接下来一节将用实验证明。</p>
-<p>在Pre-LN Transformer中去掉warm-up我们在两个数据集上实验：IWSLT14 De-En和WMT14 En-De，使用Transformer base结构。对Pre-LN Transformer，我们去掉warm-up，在IWSLT14 De-En中保持5e^{-4}然后从第8个epoch开始下降；在WMT14 En-De上，分别实验7e^{-4}&#x2F;1.5e^{-3}，都在第6个epoch下降。用带warm-up的Post-LN Transformer作为基线。对所有实验，使用Adam，并且也在IWSLT14 De-En上实验了RAdam，参数设置与原论文保持一致。</p>
-<p>对于非翻译任务，我们使用预训练的BERT base模型，只不过是把其中的Transformer相应地替换为Post-LN与Pre-LN而已。</p>
-<p>下图是机器翻译的结果。对Pre-LN Transformer，warm-up不再必要，而且收敛更快。此外，相比用RAdam替换Adam，似乎改变LN的结构更显著。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/c469075711_v2-b3460679f7e93f1fc3c5e900246f79ce_1440w.jpg" alt="图片"><br>下图是无监督预训练的结果，指标有Validation Loss，MRPC和RTE上的Accuracy。可以看到，Pre-LN Transformer收敛更快，效果更好。总而言之一句话，Pre-LN Transformer似乎不再需要warm-up了。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/cba128e4c0_v2-092eaf2ef33f51c6d27f78292e533999_1440w.jpg" alt="图片"><br>小结本文别出心裁，用实验和理论验证了Pre-LN Transformer结构不需要使用warm-up的可能性，其根源是LN层的位置导致层次梯度范数的增长，进而导致了Post-LN Transformer训练的不稳定性。本文很好进一步follow，比如Residual和LN的其他位置关系，如何进一步设计初始化方法，使得可以完全抛弃warm-up等。比如Improving Deep Transformer with Depth-Scaled Initialization and Merged Attention这篇文章（第二次说到了），其实也提到了Transformer底层多头的方差过大的问题，然后提出使用depth-scaled初始化参数缓解。我们不得不去猜测：Residual、LN、Initialization、Gradient这四者之间，肯定有千丝万缕的联系。</p>
-<p>另外其实在Kaiming大神2016年的这篇文章中已经指出了BN、activation和Residual的关系了，并且提供了简单的数学证明，有兴趣的同学可以看看。（再次膜拜Kaiming大神）</p>
-<p>编辑于 2019-10-01 08:36<br>机器学习</p>
-<p>深度学习（Deep Learning）</p>
-<p>自然语言处理</p>
-<p>如何在硬件制造前验证电源变换器设计？器件选型、控制算法、热管理等<br>在完成硬件设计之前，电源变换器和电机驱动开发需要解决器件选型、控制策略、热设计以及故障响应等关键问题。阅读本白皮书，了解电力电子变换器电路设计的方法与最佳实践。了解更多在完成硬件设计之前，电源变换器和电机驱动开发需要解决器件选型、控制策略、热设计以及故障响应等关键问题。阅读本白皮书，了解电力电子变换器电路设计的方法与最佳实践。 了解更多</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/0dde73dfcc.jpg" alt="图片"><br>MathWorks的广告</p>
-<p>​赞同 531​​39 条评论​683 ​22 ​分享</p>
-<p>​申请转载​​</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/e8733b955b.jpg" alt="图片"></p>
+<h2 id="Post-LN-Transformer与Pre-LN-Transformer"><a href="#Post-LN-Transformer与Pre-LN-Transformer" class="headerlink" title="Post-LN Transformer与Pre-LN Transformer"></a>Post-LN Transformer与Pre-LN Transformer</h2><p>为了之后叙述方便，我们还是先约定一些记号。我们还是用<span class="math-tex" data-display="0" data-tex="Q,K,V,W^{Q/K/V/O}_k,h_i,W^{1/2},b^{1/2}"></span>表示参数，用<span class="math-tex math-display" data-display="1" data-tex="\text{head}_k,\text{FFN},\text{Concat},\text{Attention},\text{Multi-head}"></span>表示大家熟知的操作。用<span class="math-tex math-display" data-display="1" data-tex="\text{LN}(v)=\gamma\frac{v-\mu}{\sigma}+\beta"></span>表示LayerNorm操作。<code>Post-LN Transformer</code>和<code>Pre-LN Transformer</code>还是参考上图，可以用这些记号表示，就不多赘述了。</p>
+<h2 id="Post-LN-Transformer中warm-up的重要性"><a href="#Post-LN-Transformer中warm-up的重要性" class="headerlink" title="Post-LN Transformer中warm-up的重要性"></a>Post-LN Transformer中warm-up的重要性</h2><p>Transformer中的warm-up可以看作学习率<span class="math-tex" data-display="0" data-tex="\text{lr}"></span>随迭代数<span class="math-tex" data-display="0" data-tex="t"></span>的函数：</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="\text{lr}(t)=\frac{t}{T_{\text{warmup}}}\text{lr}_{\text{max}},t\le T_{\text{warmup}}"></span></p>
+<p>之后，学习率会以某种方式（线性或其他）递减，这里我们只关心warm-up阶段。可以看到，学习率从0开始增长，经过<span class="math-tex" data-display="0" data-tex="T_{\text{warmup}}"></span>次迭代达到最大。</p>
+<p>下面，我们在<code>IWSLT14 De-En</code>数据集上研究两个问题：（1）是否warm-up必要，（2）是否<span class="math-tex" data-display="0" data-tex="T_{\text{warmup}}"></span>的设置很重要。对第一个问题，我们分别用Adam和<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=SGD&zhida_source=entity">SGD</a>训练模型，并且分别看保留和移除warm-up的效果。对Adam，设置<span class="math-tex" data-display="0" data-tex="\text{lr}_\text{max}=5e^{-4},1e^{-3}"></span>，对SGD，设置<span class="math-tex" data-display="0" data-tex="\text{lr}_\text{max}=5e^{-3},1e^{-3}"></span>。当使用warm-up时，<span class="math-tex" data-display="0" data-tex="T_{\text{warmup}}=4000"></span>。对第二个问题，分别设置<span class="math-tex" data-display="0" data-tex="T_{\text{warmup}}=1/500/4000"></span>，并且只使用Adam及其设置。</p>
+<p>下图是相关结果。可以看到，无论对Adam还是SGD，warm-up都相当必要，没有warm-up，结果瞬间爆炸。而且，<span class="math-tex" data-display="0" data-tex="T_{\text{warmup}}"></span>实际上还是有影响（至少对Adam）。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/01f5e681bc.jpg" alt="图片"></p>
+<p>从上面的实验可以得出：（1）warm-up的使用增加了训练时间；（2）在训练的开始阶段，loss很大，一开始使用大学习率对模型是毁灭性的打击。（Liu et al. 2019a）认为warm-up对Adam而言非常重要，因此提出了<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=RAdam&zhida_source=entity">RAdam</a>，但是这里的结果表明，warm-up对SGD同样非常重要，并不是Adam的“宠妃”。</p>
+<h2 id="一窥Transformer训练的初始阶段"><a href="#一窥Transformer训练的初始阶段" class="headerlink" title="一窥Transformer训练的初始阶段"></a>一窥Transformer训练的初始阶段</h2><p>上面的发现启发我们去探究模型训练的初始阶段发生了什么。这一部分大多是理论证明，我们略去表述和证明，只讲与之相关的结论，有兴趣的同学可以参考原文学习一个（其实是公式太多人有点懒）。注意到这里使用的是Xavier Gaussian分布，而在Transformer原文里使用的是Xavier Uniform。</p>
+<p><strong>定理1（Transformer最后一个FFN层的梯度）</strong> 告诉我们，<code>Post-LN Transformer</code>最后一个FFN层的梯度是<span class="math-tex" data-display="0" data-tex="O(d\sqrt{\ln d})"></span>的，和<span class="math-tex" data-display="0" data-tex="L"></span>无关，而对<code>Pre-LN Transformer</code>，是<span class="math-tex math-display" data-display="1" data-tex="O(d\sqrt{\frac{\ln d}{L}})"></span>的，小得多。</p>
+<p>然后<strong>引理1，引理2，引理3</strong> 又告诉我们，LayerNorm的确会normalize梯度。在<code>Post-LN Transformer</code>中，输入到最后一层LN的scale是与<span class="math-tex" data-display="0" data-tex="L"></span>无关的，因此最后一层的梯度也是与<span class="math-tex" data-display="0" data-tex="L"></span>无关的；而在<code>Pre-LN Transformer</code>中，输入到最后一层的LN的scale是随<span class="math-tex" data-display="0" data-tex="L"></span>线性增长的，因此梯度将会以<span class="math-tex" data-display="0" data-tex="\sqrt{L}"></span>的比例normalized。</p>
+<p>现在我们要扩展到每一层。这里的主要结论是：<code>Post-LN Transformer</code>的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=%E6%A2%AF%E5%BA%A6%E8%8C%83%E6%95%B0&zhida_source=entity">梯度范数</a>在输出层附近很大，因此很可能随着BP的进行梯度越来越小。相反，<code>Pre-LN Transformer</code>在每层的梯度范数都近似不变（证明在Appendix F）。</p>
+<p>下面我们又以<code>IWSLT14 De-En</code>数据集为例实验，实验设置同上。我们计算不同阶段、不同参数的梯度期望值，结果如下。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/82ded11e20.jpg" alt="图片"></p>
+<p>可以看到，实验结果验证了上述的推论。而且，注意图中的绿色部分（真的有，不是忘了画！），非常小，这时候可以用大学习率训练。这说明了，warm-up的确有助于训练的稳定性。那么，用<code>Pre-LN Transformer</code>能不能去掉warm-up呢，在接下来一节将用实验证明。</p>
+<h2 id="在Pre-LN-Transformer中去掉warm-up"><a href="#在Pre-LN-Transformer中去掉warm-up" class="headerlink" title="在Pre-LN Transformer中去掉warm-up"></a>在Pre-LN Transformer中去掉warm-up</h2><p>我们在两个数据集上实验：<code>IWSLT14 De-En</code>和<code>WMT14 En-De</code>，使用Transformer base结构。对<code>Pre-LN Transformer</code>，我们去掉warm-up，在<code>IWSLT14 De-En</code>中保持<span class="math-tex" data-display="0" data-tex="5e^{-4}"></span>然后从第8个epoch开始下降；在<code>WMT14 En-De</code>上，分别实验<span class="math-tex" data-display="0" data-tex="7e^{-4}/1.5e^{-3}"></span>，都在第6个epoch下降。用带warm-up的<code>Post-LN Transformer</code>作为基线。对所有实验，使用Adam，并且也在<code>IWSLT14 De-En</code>上实验了RAdam，参数设置与原论文保持一致。</p>
+<p>对于非翻译任务，我们使用预训练的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=BERT+base%E6%A8%A1%E5%9E%8B&zhida_source=entity">BERT base模型</a>，只不过是把其中的Transformer相应地替换为Post-LN与Pre-LN而已。</p>
+<p>下图是机器翻译的结果。对<code>Pre-LN Transformer</code>，warm-up不再必要，而且收敛更快。此外，相比用RAdam替换Adam，似乎改变LN的结构更显著。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/46831e46e6.jpg" alt="图片"></p>
+<p>下图是<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=%E6%97%A0%E7%9B%91%E7%9D%A3%E9%A2%84%E8%AE%AD%E7%BB%83&zhida_source=entity">无监督预训练</a>的结果，指标有Validation Loss，MRPC和RTE上的Accuracy。可以看到，<code>Pre-LN Transformer</code>收敛更快，效果更好。总而言之一句话，<code>Pre-LN Transformer</code>似乎不再需要warm-up了。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/Transformer%20%E7%BB%84%E4%BB%B6/2019-10-01-warmup-and-layernorm-importance/asset/710df08a95.jpg" alt="图片"></p>
+<h2 id="小结"><a href="#小结" class="headerlink" title="小结"></a>小结</h2><p>本文别出心裁，用实验和理论验证了<code>Pre-LN Transformer</code>结构不需要使用warm-up的可能性，其根源是<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=LN%E5%B1%82&zhida_source=entity">LN层</a>的位置导致层次梯度范数的增长，进而导致了<code>Post-LN Transformer</code>训练的不稳定性。本文很好进一步follow，比如Residual和LN的其他位置关系，如何进一步设计初始化方法，使得可以完全抛弃warm-up等。比如<a href="https://link.zhihu.com/?target=https://arxiv.org/pdf/1908.11365.pdf">Improving Deep Transformer with Depth-Scaled Initialization and Merged Attention</a>这篇文章（第二次说到了），其实也提到了Transformer底层多头的方差过大的问题，然后提出使用depth-scaled初始化参数缓解。我们不得不去猜测：Residual、LN、Initialization、Gradient这四者之间，肯定有千丝万缕的联系。</p>
+<p>另外其实在Kaiming大神2016年的这篇文章中已经指出了BN、<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=1&q=activation&zhida_source=entity">activation</a>和Residual的关系了，并且提供了简单的数学证明，有兴趣的同学可以看看。（再次膜拜<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=106932514&content_type=Article&match_order=2&q=Kaiming%E5%A4%A7%E7%A5%9E&zhida_source=entity">Kaiming大神</a>）</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/84614490">https://zhuanlan.zhihu.com/p/84614490</a></li>
 </ul>
@@ -354,7 +374,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -449,6 +469,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>

@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +257,58 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#说明：本文基于华为昇腾-A5（昇腾-950）代际公开白皮书中的硬件与互联能力描述，并结合-CANN-开源实现里与-HCCL-对称通信窗口及-MoE-Combine-算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。">说明：本文基于华为昇腾 A5（昇腾 950）代际公开白皮书中的硬件与互联能力描述，并结合 CANN 开源实现里与 HCCL 对称通信窗口及 MoE Combine 算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#摘要">摘要</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#1-研究对象与路径定位">1. 研究对象与路径定位</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-Combine-的通信本质：dispatch-的逆向变长-All-to-All-V">2. Combine 的通信本质：dispatch 的逆向变长 All-to-All-V</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#3-结构差异在接收侧：从置换变为带权归约">3. 结构差异在接收侧：从置换变为带权归约</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#4-物理落地：内存语义单边写、对称窗口与-Unified-Bus">4. 物理落地：内存语义单边写、对称窗口与 Unified Bus</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#5-执行主干：写回、轮询、带权归约、搬出">5. 执行主干：写回、轮询、带权归约、搬出</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#6-写回：逐-token-k-单边写源卡窗口">6. 写回：逐 (token, k) 单边写源卡窗口</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#7-完成通知：逐-token-的置位与自旋轮询">7. 完成通知：逐 token 的置位与自旋轮询</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#8-接收归约：带权求和与反置换">8. 接收归约：带权求和与反置换</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#9-代价与边界：细粒度占优，大粒度让位">9. 代价与边界：细粒度占优，大粒度让位</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#10-结论">10. 结论</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#11-参考文献">11. 参考文献</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,89 +322,362 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: MoE Combine、MTE、单边写回、带权归约、昇腾 ｜ 主题：计算机体系结构&#x2F;互联与 RDMA ｜ 摘要：昇腾 MTE 直写路径实现 Combine 的内存语义单边写回+接收侧归约。 ｜ 联系：与 MoE 通信线（GC-MoE&#x2F;DeepEP 双栈&#x2F;MoonEP&#x2F;大 EP 调研）构成「NPU 侧通信原语」分支；与 HCCL 算法篇同属昇腾栈。</p>
 </blockquote>
-<p>MoE Combine 的 MTE 直写路径：内存语义单边写回对称窗口与接收侧带权归约<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-10-24-moe-combine-mte-direct-write/asset/b59549dc9f.jpg" alt="图片"><br>知乎用户ld70wd</p>
-<p>​关注他<br>2 人赞同了该文章</p>
-<p>说明：本文基于华为昇腾 A5（昇腾 950）代际公开白皮书中的硬件与互联能力描述，并结合 CANN 开源实现里与 HCCL 对称通信窗口及 MoE Combine 算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。摘要专家并行下的 MoE 层每层要做两次跨卡通信：combine 把专家计算结果送回 token 原籍卡，与 dispatch 成对出现。在昇腾 A5（Ascend 950DT）上，combine 的默认路径同样由 Vector 核驱动搬运引擎（MTE），把专家输出写回远端源卡的通信窗口。传输层上它与 dispatch 同构：设备发起、内存语义、单边的变长 All-to-All，落在对称窗口上，与 NVSHMEM 的 put + signal + wait_until 对应，介质是 Unified Bus 的 Load&#x2F;Store 而非 RDMA 队列。真正与 dispatch 拉开差距的是接收侧后处理——dispatch 只做按专家连续化与计数，combine 还要对同一 token 的 K 份输出做门控加权求和（反置换 + 归约），且归约发生在目的卡本地，而不是网内。下文按”逆向 All-to-All-V → 接收侧带权归约 → 执行流程 → 路径边界”展开；机制可与公开的 CANN ops-transformer 实现及文末文献相互核对。配对的 dispatch 路径在另一篇文章中讨论。</p>
-<ol>
-<li>研究对象与路径定位Mixture-of-Experts（MoE）把前馈子层替换为一组专家，门控网络为每个 token 选出 top-K 个目标专家并给出对应权重。专家并行（Expert Parallelism, EP）把 EE 个专家分片到 EPEP 张卡上，注意力子层按数据并行处理，因此每张卡本地产生一批 token，而它们的目标专家分散在全体 rank 上。一个 MoE 层的跨卡通信由一对算子承担：dispatch 按目标专家把 token 送到对的卡，专家算完后 combine 把结果送回原卡。缺 combine，则每个 token 拿不回它那 K 份专家输出的加权合并结果，残差流不完整。</li>
-</ol>
+<h2 id="说明：本文基于华为昇腾-A5（昇腾-950）代际公开白皮书中的硬件与互联能力描述，并结合-CANN-开源实现里与-HCCL-对称通信窗口及-MoE-Combine-算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。"><a href="#说明：本文基于华为昇腾-A5（昇腾-950）代际公开白皮书中的硬件与互联能力描述，并结合-CANN-开源实现里与-HCCL-对称通信窗口及-MoE-Combine-算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。" class="headerlink" title="说明：本文基于华为昇腾 A5（昇腾 950）代际公开白皮书中的硬件与互联能力描述，并结合 CANN 开源实现里与 HCCL 对称通信窗口及 MoE Combine 算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。"></a><strong>说明</strong>：本文基于华为<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=%E6%98%87%E8%85%BE+A5&zhida_source=entity">昇腾 A5</a>（昇腾 950）代际公开白皮书中的硬件与互联能力描述，并结合 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=CANN&zhida_source=entity">CANN</a> 开源实现里与 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=HCCL&zhida_source=entity">HCCL</a> 对称通信窗口及 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=MoE+Combine&zhida_source=entity">MoE Combine</a> 算子相关的代码梳理而成。文中机制与伪代码旨在把公开资料中的路径逻辑讲清楚，便于对照阅读；伪代码为概括，非逐字源码摘录。</h2><h3 id="摘要"><a href="#摘要" class="headerlink" title="摘要"></a>摘要</h3><p>专家并行下的 MoE 层每层要做两次跨卡通信：combine 把专家计算结果送回 token 原籍卡，与 dispatch 成对出现。在昇腾 A5（Ascend 950DT）上，combine 的默认路径同样由 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=Vector+%E6%A0%B8&zhida_source=entity">Vector 核</a>驱动搬运引擎（MTE），把专家输出写回远端源卡的通信窗口。传输层上它与 dispatch 同构：设备发起、内存语义、单边的变长 All-to-All，落在对称窗口上，与 NVSHMEM 的 <code>put</code> + <code>signal</code> + <code>wait_until</code> 对应，介质是 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=Unified+Bus&zhida_source=entity">Unified Bus</a> 的 Load&#x2F;Store 而非 RDMA 队列。真正与 dispatch 拉开差距的是接收侧后处理——dispatch 只做按专家连续化与计数，combine 还要对同一 token 的 K 份输出做门控加权求和（反置换 + 归约），且归约发生在目的卡本地，而不是网内。下文按”逆向 All-to-All-V → 接收侧带权归约 → 执行流程 → 路径边界”展开；机制可与公开的 CANN ops-transformer 实现及文末文献相互核对。配对的 dispatch 路径在另一篇文章中讨论。</p>
+<h3 id="1-研究对象与路径定位"><a href="#1-研究对象与路径定位" class="headerlink" title="1. 研究对象与路径定位"></a>1. 研究对象与路径定位</h3><p>Mixture-of-Experts（MoE）把前馈子层替换为一组专家，门控网络为每个 token 选出 top-K 个目标专家并给出对应权重。专家并行（Expert Parallelism, EP）把 <span class="math-tex" data-display="0" data-tex="E"></span> 个专家分片到 <span class="math-tex" data-display="0" data-tex="EP"></span> 张卡上，注意力子层按数据并行处理，因此每张卡本地产生一批 token，而它们的目标专家分散在全体 rank 上。一个 MoE 层的跨卡通信由一对算子承担：dispatch 按目标专家把 token 送到对的卡，专家算完后 combine 把结果送回原卡。缺 combine，则每个 token 拿不回它那 K 份专家输出的加权合并结果，残差流不完整。</p>
 <p>Combine 的输入输出锚定后文数据流。它的输入不是原始 token，而是专家侧算完的稠密输出，外加一份 dispatch 阶段落下的反向路由元数据：</p>
-<p>张量含义归属输入 expandX本卡各专家对所收 token 算出的 FFN 输出，按专家连续排布专家输出输入 assistInfoForCombine（文中简称 assistInfo）dispatch 落下的 (源 rank, token 序号, k) 三元组，指明每行专家输出该送回哪反向路由表输入 expertScales每 token 每个 top-K 专家的门控权重归约权重输入 expertIds门控路由结果（用于识别特殊专家与掩码）路由输出 XOut每个原始 token 归约后的最终隐藏状态，按原始 token 顺序排布归约结果在昇腾 A5（Ascend 950DT）当前开放的实现里，combine 的跨卡通信同样默认且只走 UB Memory 的 MTE 直写：由 Vector 核（AI Core 的向量计算核）驱动 MTE（Memory Transfer Engine，数据搬运引擎）把专家输出直接写回远端窗口。CANN 的 MoeDistributeCombineV2 通过 commAlg 提供空字符串（写作 “”，默认即 fullmesh_v1）、fullmesh_v1 和 fullmesh_v2 三个取值，其中 fullmesh_v1 与 fullmesh_v2 都是 MTE 直写这一族的变体，差别在于同步标志位布局；跨超节点的 hierarchy 路径和依赖 RDMA 队列的其他实现当前未在 A5 上开放。本文只聚焦 MTE 直写。</p>
-<ol start="2">
-<li>Combine 的通信本质：dispatch 的逆向变长 All-to-All-V每张卡既可能持有属于别卡 token 的专家输出，也可能向别卡回收自己 token 的结果——仍是任意到任意的 All-to-All；各专家被选中的条数不等，故为 All-to-All-V。量级上与 dispatch 对称：dispatch 送出约</li>
-</ol>
-<p> V \approx T \cdot K \cdot h \cdot \frac{EP - 1}{EP} </p>
-<p>（T 本地 token 数、K 为 top-K、h 隐藏维、EP 专家并行度），combine 按守恒送回同等条数；完整 dispatch–combine 周期使该量翻倍 [2]，并且逐层出现。combine 因此和 dispatch 一样压在端到端时延上。量级对称，精度却常不对称：combine 结果直接进残差加法，误差不像专家输入那样还会被后续 GEMM 稀释，实现上更倾向高精度累加——Megatron-Core 的 unpermute 即在 FP32 下做累加 [2]，与 dispatch 侧常见的低精度量化传输形成对照。</p>
+<table>
+<thead>
+<tr>
+<th>张量</th>
+<th>含义</th>
+<th>归属</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>输入 expandX</td>
+<td>本卡各专家对所收 token 算出的 FFN 输出，按专家连续排布</td>
+<td>专家输出</td>
+</tr>
+<tr>
+<td>输入 assistInfoForCombine（文中简称 assistInfo）</td>
+<td>dispatch 落下的 (源 rank, token 序号, k) 三元组，指明每行专家输出该送回哪</td>
+<td>反向路由表</td>
+</tr>
+<tr>
+<td>输入 expertScales</td>
+<td>每 token 每个 top-K 专家的门控权重</td>
+<td>归约权重</td>
+</tr>
+<tr>
+<td>输入 expertIds</td>
+<td>门控路由结果（用于识别特殊专家与掩码）</td>
+<td>路由</td>
+</tr>
+<tr>
+<td>输出 XOut</td>
+<td>每个原始 token 归约后的最终隐藏状态，按原始 token 顺序排布</td>
+<td>归约结果</td>
+</tr>
+</tbody></table>
+<p>在昇腾 A5（Ascend 950DT）当前开放的实现里，combine 的跨卡通信同样默认且只走 UB Memory 的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=279854250&content_type=Article&match_order=1&q=MTE+%E7%9B%B4%E5%86%99&zhida_source=entity">MTE 直写</a>：由 <strong>Vector 核</strong>（AI Core 的向量计算核）驱动 <strong>MTE</strong>（Memory Transfer Engine，数据搬运引擎）把专家输出直接写回远端窗口。CANN 的 <code>MoeDistributeCombineV2</code> 通过 <code>commAlg</code> 提供空字符串（写作 <code>&quot;&quot;</code>，默认即 <code>fullmesh_v1</code>）、<code>fullmesh_v1</code> 和 <code>fullmesh_v2</code> 三个取值，其中 <code>fullmesh_v1</code> 与 <code>fullmesh_v2</code> 都是 MTE 直写这一族的变体，差别在于同步标志位布局；跨超节点的 <code>hierarchy</code> 路径和依赖 RDMA 队列的其他实现当前未在 A5 上开放。本文只聚焦 MTE 直写。</p>
+<h3 id="2-Combine-的通信本质：dispatch-的逆向变长-All-to-All-V"><a href="#2-Combine-的通信本质：dispatch-的逆向变长-All-to-All-V" class="headerlink" title="2. Combine 的通信本质：dispatch 的逆向变长 All-to-All-V"></a>2. Combine 的通信本质：dispatch 的逆向变长 All-to-All-V</h3><p>每张卡既可能持有属于别卡 token 的专家输出，也可能向别卡回收自己 token 的结果——仍是任意到任意的 All-to-All；各专家被选中的条数不等，故为 All-to-All-V。量级上与 dispatch 对称：dispatch 送出约</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="V \approx T \cdot K \cdot h \cdot \frac{EP - 1}{EP}"></span></p>
+<p>（<span class="math-tex" data-display="0" data-tex="T"></span> 本地 token 数、<span class="math-tex" data-display="0" data-tex="K"></span> 为 top-K、<span class="math-tex" data-display="0" data-tex="h"></span> 隐藏维、<span class="math-tex" data-display="0" data-tex="EP"></span> 专家并行度），combine 按守恒送回同等条数；完整 dispatch–combine 周期使该量翻倍 [2]，并且逐层出现。combine 因此和 dispatch 一样压在端到端时延上。量级对称，精度却常不对称：combine 结果直接进残差加法，误差不像专家输入那样还会被后续 GEMM 稀释，实现上更倾向高精度累加——Megatron-Core 的 unpermute 即在 FP32 下做累加 [2]，与 dispatch 侧常见的低精度量化传输形成对照。</p>
 <p>方向相反是 combine 与 dispatch 的第一处对照。dispatch 是扇出：一个源 token 被复制送往其 K 个目标专家所在的卡；combine 是扇入：一个 token 分散在 K 张卡上的 K 份专家输出，被收回到该 token 的原籍卡。</p>
-<p>维度dispatchcombine发起卡的身份token 原籍卡专家卡（算完 FFN）目的卡的身份目标专家所在卡token 原籍卡收发形态扇出（1 token → K 卡）扇入（K 份 → 1 token）目标地址来源门控 expertIds 现算dispatch 落下的三元组，回放第二处对照落在路由信息的来源。combine 不重算”这行结果该送回哪”，而是回放 dispatch 落下的反向路由：dispatch 写远端窗口时在数据尾部附 (源 rank, token 序号, k)，接收侧一并拷出为 assistInfo。combine 逐行读三元组即得目的卡与槽位：</p>
-<p>&#x2F;&#x2F; 回放反向路由（每行专家输出对应一条）<br>(srcRank, tokenId, k) &#x3D; assistInfo[row];   &#x2F;&#x2F; 三元组：原籍卡 &#x2F; 原 token 序号 &#x2F; top-K 下标<br>dstAddr &#x3D; winBase(srcRank) + slot(tokenId, k);<br>这与单边通信”发起方持有对端地址”一致——地址在上一阶段已定并保存，本阶段直接复用。</p>
-<ol start="3">
-<li>结构差异在接收侧：从置换变为带权归约Combine 与 dispatch 共用同一套通信原语（第 4–7 节），真正分叉的是接收侧后处理。MoE 合并语义要求：一个 token 的最终输出，是其 K 个专家输出按门控权重的加权和</li>
-</ol>
-<p> y_t &#x3D; \sum_{k&#x3D;1}^{K} g_{t,k}, E_{e(t,k)}(x_t) \quad (+ \text{共享&#x2F;特殊专家项}) </p>
-<p>其中 g_{t,k} 是门控权重、E_{e(t,k)} 是第 k 个目标专家 [1]。dispatch 的接收侧不含任何算术：它只把散布在窗口里的 token 按专家连续化（置换）并统计每专家计数，供下游稠密 GEMM 分组。combine 的接收侧则要对每个 token 的 K 份输出做一次加权求和，并写回该 token 的原始位置（反置换）。</p>
-<p>环节dispatch 接收侧combine 接收侧主要动作按专家连续化 + 计数按门控权重加权求和 + 反置换是否含算术否（纯搬运整理）是（乘加归约）输出排布按专家连续（expandX）按原始 token 顺序（XOut）每 token 产物K 份分别落位K 份合成 1 份归约放在目的卡本地，而不是网内。combine 把 K 份专家输出写进源卡窗口里互不重叠的 K 个槽位（按 k 索引），源卡收齐后再做加权求和。之所以不走”写时归约”（跨卡原子加），理由很具体：K 份来自不同卡、落入同一 token 的不同槽，本来就没有写冲突，普通单边写够用；门控权重 g_{t,k} 跟着 token，只在原籍卡上有，加权本就该在目的侧；跨卡浮点原子加还要额外的原子性与内存序，成本高于”分槽写 + 一次本地归约”。如果改网内写时归约，每到一份就做远端原子累加，会串行化原子路径，又把门控加权挪出发起方，与”发起方给全信息、对端只被写”的单边语义不合。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>dispatch</th>
+<th>combine</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>发起卡的身份</td>
+<td>token 原籍卡</td>
+<td>专家卡（算完 FFN）</td>
+</tr>
+<tr>
+<td>目的卡的身份</td>
+<td>目标专家所在卡</td>
+<td>token 原籍卡</td>
+</tr>
+<tr>
+<td>收发形态</td>
+<td>扇出（1 token → K 卡）</td>
+<td>扇入（K 份 → 1 token）</td>
+</tr>
+<tr>
+<td>目标地址来源</td>
+<td>门控 expertIds 现算</td>
+<td>dispatch 落下的三元组，回放</td>
+</tr>
+</tbody></table>
+<p>第二处对照落在路由信息的来源。combine 不重算”这行结果该送回哪”，而是回放 dispatch 落下的反向路由：dispatch 写远端窗口时在数据尾部附 (源 rank, token 序号, k)，接收侧一并拷出为 <code>assistInfo</code>。combine 逐行读三元组即得目的卡与槽位：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">// 回放反向路由（每行专家输出对应一条）</span><br><span class="line">(srcRank, tokenId, k) = assistInfo[row];   // 三元组：原籍卡 / 原 token 序号 / top-K 下标</span><br><span class="line">dstAddr = winBase(srcRank) + slot(tokenId, k);</span><br></pre></td></tr></table></figure>
+
+<p>这与单边通信”发起方持有对端地址”一致——地址在上一阶段已定并保存，本阶段直接复用。</p>
+<h3 id="3-结构差异在接收侧：从置换变为带权归约"><a href="#3-结构差异在接收侧：从置换变为带权归约" class="headerlink" title="3. 结构差异在接收侧：从置换变为带权归约"></a>3. 结构差异在接收侧：从置换变为带权归约</h3><p>Combine 与 dispatch 共用同一套通信原语（第 4–7 节），真正分叉的是接收侧后处理。MoE 合并语义要求：一个 token 的最终输出，是其 K 个专家输出按门控权重的加权和</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="y_t = \sum_{k=1}^{K} g_{t,k}\, E_{e(t,k)}(x_t) \quad (+ \text{共享/特殊专家项})"></span></p>
+<p>其中 <span class="math-tex" data-display="0" data-tex="g_{t,k}"></span> 是门控权重、<span class="math-tex" data-display="0" data-tex="E_{e(t,k)}"></span> 是第 k 个目标专家 [1]。dispatch 的接收侧不含任何算术：它只把散布在窗口里的 token 按专家连续化（置换）并统计每专家计数，供下游稠密 GEMM 分组。combine 的接收侧则要对每个 token 的 K 份输出做一次加权求和，并写回该 token 的原始位置（反置换）。</p>
+<table>
+<thead>
+<tr>
+<th>环节</th>
+<th>dispatch 接收侧</th>
+<th>combine 接收侧</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>主要动作</td>
+<td>按专家连续化 + 计数</td>
+<td>按门控权重加权求和 + 反置换</td>
+</tr>
+<tr>
+<td>是否含算术</td>
+<td>否（纯搬运整理）</td>
+<td>是（乘加归约）</td>
+</tr>
+<tr>
+<td>输出排布</td>
+<td>按专家连续（expandX）</td>
+<td>按原始 token 顺序（XOut）</td>
+</tr>
+<tr>
+<td>每 token 产物</td>
+<td>K 份分别落位</td>
+<td>K 份合成 1 份</td>
+</tr>
+</tbody></table>
+<p>归约放在目的卡本地，而不是网内。combine 把 K 份专家输出写进源卡窗口里互不重叠的 K 个槽位（按 k 索引），源卡收齐后再做加权求和。之所以不走”写时归约”（跨卡原子加），理由很具体：K 份来自不同卡、落入同一 token 的不同槽，本来就没有写冲突，普通单边写够用；门控权重 <span class="math-tex" data-display="0" data-tex="g_{t,k}"></span> 跟着 token，只在原籍卡上有，加权本就该在目的侧；跨卡浮点原子加还要额外的原子性与内存序，成本高于”分槽写 + 一次本地归约”。如果改网内写时归约，每到一份就做远端原子累加，会串行化原子路径，又把门控加权挪出发起方，与”发起方给全信息、对端只被写”的单边语义不合。</p>
 <p>于是 combine 可以写成：与 dispatch 反向、传输层同构的单边 All-to-All-V，再加一步目的侧本地带权归约。通信原语不变，多出来的是归约。</p>
-<ol start="4">
-<li>物理落地：内存语义单边写、对称窗口与 Unified BusCombine 的跨卡写回沿用与 dispatch 相同的范式与基座，此处只复述要点。消息语义（双边 send&#x2F;recv）要收发配对、接收方 CPU 介入并预留缓冲 [3]；内存语义（单边 put&#x2F;get）由发起方给出地址与长度即可远端写，对端不参与 [3]。MoE 细粒度、高并发场景下，双边匹配很难扩展，GPU 生态因此转向单边原语 [3]；combine 逐行写回同样贴合单边写。</li>
-</ol>
-<p>硬件上仍是两块：对称内存，以及把写送达远端的通路。前者是 HCCL 通信窗口——同一 MoE 层内 dispatch 先发 token，combine 再错时复用同一段窗口收回结果；kernel 侧查表取得目标源卡窗口在本卡可寻址的地址，与 NVSHMEM 对称堆同属一类抽象 [3][4]。后者是 Unified Bus（统一总线；勿与片上 Unified Buffer 混淆）的 Load&#x2F;Store：设备可像访问本地一样读写他卡内存，无需对端 CPU。Vector 核拿到远端地址后，用 DataCopyPad（AscendC，由 MTE 执行 [5]）写出专家输出，跨芯片写入由 Unified Bus 完成。</p>
+<h3 id="4-物理落地：内存语义单边写、对称窗口与-Unified-Bus"><a href="#4-物理落地：内存语义单边写、对称窗口与-Unified-Bus" class="headerlink" title="4. 物理落地：内存语义单边写、对称窗口与 Unified Bus"></a>4. 物理落地：内存语义单边写、对称窗口与 Unified Bus</h3><p>Combine 的跨卡写回沿用与 dispatch 相同的范式与基座，此处只复述要点。消息语义（双边 send&#x2F;recv）要收发配对、接收方 CPU 介入并预留缓冲 [3]；内存语义（单边 put&#x2F;get）由发起方给出地址与长度即可远端写，对端不参与 [3]。MoE 细粒度、高并发场景下，双边匹配很难扩展，GPU 生态因此转向单边原语 [3]；combine 逐行写回同样贴合单边写。</p>
+<p>硬件上仍是两块：对称内存，以及把写送达远端的通路。前者是 HCCL 通信窗口——同一 MoE 层内 dispatch 先发 token，combine 再错时复用同一段窗口收回结果；kernel 侧查表取得目标源卡窗口在本卡可寻址的地址，与 NVSHMEM 对称堆同属一类抽象 [3][4]。后者是 <strong>Unified Bus</strong>（统一总线；勿与片上 Unified Buffer 混淆）的 Load&#x2F;Store：设备可像访问本地一样读写他卡内存，无需对端 CPU。Vector 核拿到远端地址后，用 <code>DataCopyPad</code>（AscendC，由 MTE 执行 [5]）写出专家输出，跨芯片写入由 Unified Bus 完成。</p>
 <p>映射可以落成下表：combine 的 MTE 直写与 NVSHMEM 单边原语逐项对应，和 dispatch 共用同一套骨架；多出来的是最后一行——接收侧本地归约。</p>
-<p>抽象概念NVSHMEM（GPU）昇腾 A5 MTE 直写 combine对称内存对象对称堆对象通信窗口（各 rank 互见，combine 用独立偏移区）远端地址对称地址（同名同偏移）目标源卡窗口在本卡可寻址的地址写数据（put）nvshmem_put &#x2F; NVLink storeDataCopyPad 写回源卡窗口的 (token,k) 槽位置位（signal）nvshmemx_signal 原子写远端标志写标志位（&#x3D;1.0）到源卡状态区的对应 (token,k) 槽轮询（wait_until）nvshmem_signal_wait_until对某 token 名下 K（含共享专家槽）个标志位求和轮询到应收份数发起方CUDA kernel 线程（设备发起）Vector 核（设备发起）传输实现NVLink store 或 IBGDA RDMAUnified Bus 内存访存（Load&#x2F;Store 型）接收侧后处理由使用方在 wait 后自行编排门控加权求和 + 反置换（dispatch 无此行）NVSHMEM 的单边 put 既可由 NVLink 直接 store 实现、也可由 IBGDA 发 RDMA 实现 [4]。在 A5 上，combine 的 MTE 直写对应 store 型：传输层使用 Unified Bus 的 Load&#x2F;Store 内存访存；其他基于 RDMA 队列的实现不在 A5 当前芯片形态中开放，本文只谈 MTE 直写。</p>
-<ol start="5">
-<li>执行主干：写回、轮询、带权归约、搬出MTE 直写路径在 Vector 核上顺序执行，不用 Cube 核。源码入口是 MoeDistributeCombineV2::Process；逻辑上可收成两段（函数名为便于阅读的概括名，非逐字符号）：</li>
-</ol>
-<p>Process():                              &#x2F;&#x2F; A5 产品路径 tpWorldSize&#x3D;0&#x2F;1，无 TP 域<br>    WriteBackAndSignal();               &#x2F;&#x2F; A. 写回 + 置位 —— put + signal<br>    CollectAndReduce();                 &#x2F;&#x2F; B. 轮询 + 归约 + 反置换</p>
-<p>CollectAndReduce():                     &#x2F;&#x2F; 对应源码 LocalWindowCopy 的扫描形态<br>    done &#x3D; {}<br>    while |done|   numMyTokens:<br>        for τ in myTokens:<br>            if τ ∈ done: continue<br>            if WaitDispatch(τ):         &#x2F;&#x2F; 该 token 的 K(+共享) 槽 flag 求和到齐<br>                WeightedReduce(τ)       &#x2F;&#x2F; 带权求和 → XOut[τ]<br>                done.add(τ)<br>段 A 是发起端；段 B 把轮询—归约—搬出融进”到达即归约”的扫描循环。五个逻辑职责如下——前两个对 put&#x2F;signal，第三个对 wait_until，后两个是 dispatch 没有的归约与反置换：</p>
-<p>职责动作数据流向对应原语写回按记录的三元组，把本卡每行专家输出写到源卡窗口的 (token,k) 槽位本卡 GM → UB →（可选量化）→ 远端(源卡) HBM 窗口put置位对每个写回的 (token,k) 槽置一个标志位到源卡状态区本卡 UB → 远端(源卡) HBM 状态区signal轮询对本卡每个原始 token，求和其 K（含共享专家槽）个标志位，到齐则该 token 可归约本卡 HBM 状态区 → UB → 求和比对wait_until带权归约按门控权重对该 token 的 K 份专家输出加权求和（含共享&#x2F;特殊专家）本卡窗口 → UB → 乘加累加归约（dispatch 无）搬出把归约结果写到该 token 的原始位置累加结果 → XOut[token]反置换Vector 核在段 A 当发起方，在段 B 先轮询、再本地带权归约。数据路径同样不经过集合通信加速单元，也不走单边写队列。</p>
-<ol start="6">
-<li>写回：逐 (token, k) 单边写源卡窗口段 A 把本卡持有的每一行专家输出写回其源卡。外层循环读 assistInfo，算地址，put 之后立刻 signal（数据与标志位交织，中间用 PipeBarrier 定序）：</li>
-</ol>
-<p>WriteBackAndSignal():                          &#x2F;&#x2F; 对应 ExpertAlltoAllDispatchCopyAdd 一类逻辑<br>    for row in localExpertOutputRows:          &#x2F;&#x2F; 按核分工后的子集<br>        (srcRank, tokenId, k) &#x3D; assistInfo[row]<br>        addr &#x3D; winBase(srcRank)<br>             + alignedTokenSize * (tokenId * (K + sharedExpertNum) + k)<br>        ub &#x3D; DataCopyPad(expandX[row])         &#x2F;&#x2F; HBM → 片上 Buffer；可选量化<br>        DataCopyPad(addr, ub)                  &#x2F;&#x2F; put：写源卡窗口 (token,k) 槽<br>        PipeBarrier PIPE_MTE3 ()               &#x2F;&#x2F; 同一通路：数据写先于标志位写<br>        DataCopy(statusWin(srcRank, tokenId, k), 1.0f)  &#x2F;&#x2F; signal：32B 对齐写 1.0<br>写回地址与 dispatch 的写出地址互为镜像：</p>
-<p>&#x2F;&#x2F; combine 写回<br>addr &#x3D; winBase(srcRank)                                    &#x2F;&#x2F; ① 源卡窗口（srcRank ← 三元组）<br>     + alignedTokenSize * (tokenId*(K+共享) + k)           &#x2F;&#x2F; ② 该 token 的第 k 槽</p>
-<p>&#x2F;&#x2F; dispatch 写出<br>addr &#x3D; winBase(dstRank)                                    &#x2F;&#x2F; 目标专家所在卡（由 expertId 反推）<br>     + slotSize * (srcRank*expertsPerRank + 本地专家)      &#x2F;&#x2F; (源,专家) 槽<br>     + alignedTokenSize * 该专家内 token 序号<br>槽位键不同，直接决定后续能不能归约：dispatch 按 (源, 本地专家) 分槽，服务按专家连续化；combine 按 (token, k) 分槽，让同一 token 的 K 份在源卡窗口里成组，接收侧可对着这一组做加权和。</p>
-<p>维度dispatch 写出combine 写回目标卡目标专家所在 rank（由 expertId 反推）原始源 rank（读三元组第 0 位）槽位键(源 rank, 目标本地专家)(token, k 槽)路由来源门控 expertIds 现算dispatch 落下的三元组，回放槽位分组语义供按专家连续化供按 token 归约单行写回的数据路径与 dispatch 的写出对称，只是方向反转、落点改为源卡窗口的 (token,k) 槽：</p>
-<p>专家卡 Rank t（持有 expandX）          源卡 Rank r（token 原籍）</p>
-<hr>
-<p>expandX[row]（专家输出）<br>读回三元组 (r, tau, k)<br>      | ① MTE2 读入<br>      v<br>UB: 专家输出（可选量化）<br>      |<br>      | ② DataCopyPad (MTE3)<br>      | Unified Bus 内存写:<br>      |   本卡 UB -  跨芯片 -  源卡<br>      +————————–   combine 窗口（Rank r 本卡区）<br>                                    token&#x3D;tau 的 K 个槽:<br>                                      k&#x3D;0 槽<br>                                      k&#x3D;1 槽   - 写到这<br>                                      …<br>                                      k&#x3D;K-1 槽</p>
-<p>③ 目标地址 &#x3D; 源卡窗口基址<br>           + alignedTokenSize × (tau·(K+共享) + k)<br>  源卡随后对 tau 的这 K 个槽做门控加权求和 -  XOut[tau]<br>发起方把原始专家输出写入，不施加任何权重；权重在源卡归约时施加（第 8 节）。这与”归约在目的侧本地完成”的判断（第 3 节）一致：发送端只搬运，加权与求和都留在拥有门控权重的一侧。</p>
-<ol start="7">
-<li>完成通知：逐 token 的置位与自旋轮询单边写不自带通知，combine 同样用标志位表达”已就位”，机制与 dispatch 同构，粒度更细。dispatch 按源 rank 置位，整卡源槽位求和到齐才搬出；combine 按 (token, k 槽) 置位——每写回一个槽就向源卡状态区对应位置写 1.0，源卡按 token 独立求和其 K（含共享专家）个标志位，到齐即可归约该 token。</li>
-</ol>
-<p>维度dispatchcombine标志位键每个源 rank 一个每个 (token, k 槽) 一个到达判定对源槽位求和 &#x3D;&#x3D; 源 rank 数对某 token 的 K（含共享）槽求和 &#x3D;&#x3D; 该 token 有效专家数等待粒度整卡级（全部源卡到齐才搬出）per-token（该 token 的 K 份到齐即可归约）归约触发无归约到齐即归约，扫描跳过未齐 token（边到边）按 token 置位后，接收侧可以边到边：扫描本核负责的 token，到齐的立刻归约，未到齐的跳过。对应的等待判定是：</p>
-<p>WaitDispatch(τ) -  bool:                       &#x2F;&#x2F; 源码同名函数的逻辑摘要<br>    target &#x3D; expectedSlots(τ) * 1.0f           &#x2F;&#x2F; 通常为 K(+共享)；掩码&#x2F;特殊专家时按有效份数<br>    s &#x3D; reduce_sum(read(localStatus[τ].flags))<br>    if s ≈ target:<br>        clear localStatus[τ]                   &#x2F;&#x2F; 清状态，防下一轮误判<br>        return true<br>    return false<br>dispatch 里把 flag 嵌进数据块、逐块检测的变体，取向相同；combine 的归约单位就是 token，粒度自然落在 token 上。</p>
-<p>次序仍不可省，手段和 dispatch 不同。dispatch 靠写状态前的 SyncAll；combine 靠循环内的 PipeBarrier，在同一搬运通路上强制”数据先于标志位”。如果标志位先落地，源卡可能把未写入的槽计进加权和，脏读污染 y_t，这与单边语义”写数据与发通知本身无序、须显式定序”一致 [4]。两卡时序：</p>
-<p>时间   Rank t（专家卡，Vector 核）           Rank r（源卡，Vector 核）</p>
-<hr>
-<p>t0     WriteBackAndSignal:                 CollectAndReduce（扫描本卡 token）:<br>       逐(token,k) DataCopyPad –  写 r    读 token tau 的 K 个标志位<br>       （本卡持有的专家输出行）            Sum -  s<br>                                           s !&#x3D; 有效专家数 -  跳过 tau，看下一个<br>t1     PipeBarrier（该槽数据先落地）       （未到齐则继续扫描其他 token）<br>       DataCopy 标志位&#x3D;1.0 –  写 r 状态区<br>                                           某轮 tau 的 K 个标志位到齐:<br>t2                                         s &#x3D;&#x3D; 有效专家数 -<br>                                           带权求和 K 份 -  写 XOut[tau]<br>8. 接收归约：带权求和与反置换段 B 是 combine 相对 dispatch 多出来的算力。对每个到齐的 token，源卡按 top-K 槽从本卡窗口读回专家输出，转浮点后乘门控权重并累加，再叠共享专家与特殊专家项，然后写回该 token 的原始位置。核心归约（伪代码）：</p>
-<p>WeightedReduce(token τ):<br>    acc &#x3D; 0<br>    for k in [0, K):                              &#x2F;&#x2F; K 个 MoE 专家<br>        v   &#x3D; load(win[τ, k])                     &#x2F;&#x2F; 读第 k 槽（可选反量化）<br>        acc +&#x3D; expertScales[τ, k] * v             &#x2F;&#x2F; 门控加权<br>    for s in shared_expert_slots:                 &#x2F;&#x2F; 若启用共享专家<br>        acc +&#x3D; load(win[τ, s])                    &#x2F;&#x2F; 通常不乘门控，按结构叠加<br>    &#x2F;&#x2F; 特殊专家（若启用）：<br>    &#x2F;&#x2F;   零专家 → 跳过<br>    &#x2F;&#x2F;   拷贝专家 → acc +&#x3D; scale * oriX[τ]<br>    &#x2F;&#x2F;   常量专家 → α1,α2 &#x3D; softmax(Wc·x 的两路 logit); acc +&#x3D; α1<em>oriX + α2</em>v<br>    XOut[τ] &#x3D; cast(acc)                           &#x2F;&#x2F; 反置换：写回原始 token 位置<br>这里同时做了 dispatch 不做的两件事：归约（K 份合成 1 份）与反置换（写回原始顺序 XOut[τ]）。组成见下表：</p>
-<p>组成项权重说明K 个 MoE 专家输出门控权重 g_{t,k}主体：逐槽读回、乘门控权重、累加共享专家输出按结构既定每 token 恒定叠加（若模型配置共享专家）特殊专家（零&#x2F;拷贝&#x2F;常量）零跳过 &#x2F; 拷贝按门控权重 &#x2F; 常量专家为 \alpha_1 x+\alpha_2 v（\alpha 由对 Wc·x 的两路 logit 做 softmax 得到）结构化专家特例，非典型 MoE 专家如果跳过加权、只做等权相加，等价于把门控权重全置 1，MoE 的置信度融合语义就没了。因此归约必须带上门控权重；而权重只在源卡可得，本地归约的判断再次被钉住（第 3 节）。GPU 侧高吞吐 EP 实现同样在目的侧做门控加权求和 [2]，接收侧语义一致。</p>
-<ol start="9">
-<li>代价与边界：细粒度占优，大粒度让位写回、置位、轮询、归约四件事都压在 Vector 核上。combine 期间这些核被这条 kernel 占住；相对 dispatch，接收侧还多一段乘加，负担更重。独立算子模式下，它结束之前本层其余计算无法启动。</li>
-</ol>
-<p>token 少或隐藏维不大时，逐行写回、按 token 边到边归约，首字节时延通常最低；先攒批再交给协处理器，调度开销反而可能压过搬运。总字节量上去以后，全量同步与单核独占会变成瓶颈。CANN 在 A5 上同样提供了 fullmesh_v2 这个同族变体：把标志位内嵌到 512 B 数据块，让接收侧块级边到边，而不必等整卡所有源 rank 到齐。</p>
-<p>维度fullmesh_v1（默认）fullmesh_v2数据区与状态区分离flag 内嵌到 512B 块等待粒度整卡级：等所有源 rank 到齐块级：到一块归约一块接收侧空泡较大较小使用限制兼容性好要求各卡 BS 一致、无 active mask&#x2F;特殊专家A5 上当前只开放了 MTE 直写这一族；Atlas A2&#x2F;A3 上还有 fullmesh（AIV 直驱 RDMA）和 hierarchy（跨机分层）等基于队列的实现。这些路径不在 A5 当前芯片形态的支持范围内，本文不展开。</p>
+<table>
+<thead>
+<tr>
+<th>抽象概念</th>
+<th>NVSHMEM（GPU）</th>
+<th>昇腾 A5 MTE 直写 combine</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>对称内存对象</td>
+<td>对称堆对象</td>
+<td>通信窗口（各 rank 互见，combine 用独立偏移区）</td>
+</tr>
+<tr>
+<td>远端地址</td>
+<td>对称地址（同名同偏移）</td>
+<td>目标源卡窗口在本卡可寻址的地址</td>
+</tr>
+<tr>
+<td>写数据（put）</td>
+<td>nvshmem_put &#x2F; NVLink store</td>
+<td>DataCopyPad 写回源卡窗口的 (token,k) 槽位</td>
+</tr>
+<tr>
+<td>置位（signal）</td>
+<td>nvshmemx_signal 原子写远端标志</td>
+<td>写标志位（&#x3D;1.0）到源卡状态区的对应 (token,k) 槽</td>
+</tr>
+<tr>
+<td>轮询（wait_until）</td>
+<td>nvshmem_signal_wait_until</td>
+<td>对某 token 名下 K（含共享专家槽）个标志位求和轮询到应收份数</td>
+</tr>
+<tr>
+<td>发起方</td>
+<td>CUDA kernel 线程（设备发起）</td>
+<td>Vector 核（设备发起）</td>
+</tr>
+<tr>
+<td>传输实现</td>
+<td>NVLink store 或 IBGDA RDMA</td>
+<td>Unified Bus 内存访存（Load&#x2F;Store 型）</td>
+</tr>
+<tr>
+<td>接收侧后处理</td>
+<td>由使用方在 wait 后自行编排</td>
+<td>门控加权求和 + 反置换（dispatch 无此行）</td>
+</tr>
+</tbody></table>
+<p>NVSHMEM 的单边 put 既可由 NVLink 直接 store 实现、也可由 IBGDA 发 RDMA 实现 [4]。在 A5 上，combine 的 MTE 直写对应 store 型：传输层使用 Unified Bus 的 Load&#x2F;Store 内存访存；其他基于 RDMA 队列的实现不在 A5 当前芯片形态中开放，本文只谈 MTE 直写。</p>
+<h3 id="5-执行主干：写回、轮询、带权归约、搬出"><a href="#5-执行主干：写回、轮询、带权归约、搬出" class="headerlink" title="5. 执行主干：写回、轮询、带权归约、搬出"></a>5. 执行主干：写回、轮询、带权归约、搬出</h3><p>MTE 直写路径在 Vector 核上顺序执行，不用 Cube 核。源码入口是 <code>MoeDistributeCombineV2::Process</code>；逻辑上可收成两段（函数名为便于阅读的概括名，非逐字符号）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">Process():                              // A5 产品路径 tpWorldSize=0/1，无 TP 域</span><br><span class="line">    WriteBackAndSignal();               // A. 写回 + 置位 —— put + signal</span><br><span class="line">    CollectAndReduce();                 // B. 轮询 + 归约 + 反置换</span><br><span class="line"></span><br><span class="line">CollectAndReduce():                     // 对应源码 LocalWindowCopy 的扫描形态</span><br><span class="line">    done = &#123;&#125;</span><br><span class="line">    while |done| &lt; numMyTokens:</span><br><span class="line">        for τ in myTokens:</span><br><span class="line">            if τ ∈ done: continue</span><br><span class="line">            if WaitDispatch(τ):         // 该 token 的 K(+共享) 槽 flag 求和到齐</span><br><span class="line">                WeightedReduce(τ)       // 带权求和 → XOut[τ]</span><br><span class="line">                done.add(τ)</span><br></pre></td></tr></table></figure>
+
+<p>段 A 是发起端；段 B 把轮询—归约—搬出融进”到达即归约”的扫描循环。五个逻辑职责如下——前两个对 put&#x2F;signal，第三个对 wait_until，后两个是 dispatch 没有的归约与反置换：</p>
+<table>
+<thead>
+<tr>
+<th>职责</th>
+<th>动作</th>
+<th>数据流向</th>
+<th>对应原语</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>写回</td>
+<td>按记录的三元组，把本卡每行专家输出写到源卡窗口的 (token,k) 槽位</td>
+<td>本卡 GM → UB →（可选量化）→ 远端(源卡) HBM 窗口</td>
+<td>put</td>
+</tr>
+<tr>
+<td>置位</td>
+<td>对每个写回的 (token,k) 槽置一个标志位到源卡状态区</td>
+<td>本卡 UB → 远端(源卡) HBM 状态区</td>
+<td>signal</td>
+</tr>
+<tr>
+<td>轮询</td>
+<td>对本卡每个原始 token，求和其 K（含共享专家槽）个标志位，到齐则该 token 可归约</td>
+<td>本卡 HBM 状态区 → UB → 求和比对</td>
+<td>wait_until</td>
+</tr>
+<tr>
+<td>带权归约</td>
+<td>按门控权重对该 token 的 K 份专家输出加权求和（含共享&#x2F;特殊专家）</td>
+<td>本卡窗口 → UB → 乘加累加</td>
+<td>归约（dispatch 无）</td>
+</tr>
+<tr>
+<td>搬出</td>
+<td>把归约结果写到该 token 的原始位置</td>
+<td>累加结果 → XOut[token]</td>
+<td>反置换</td>
+</tr>
+</tbody></table>
+<p>Vector 核在段 A 当发起方，在段 B 先轮询、再本地带权归约。数据路径同样不经过集合通信加速单元，也不走单边写队列。</p>
+<h3 id="6-写回：逐-token-k-单边写源卡窗口"><a href="#6-写回：逐-token-k-单边写源卡窗口" class="headerlink" title="6. 写回：逐 (token, k) 单边写源卡窗口"></a>6. 写回：逐 (token, k) 单边写源卡窗口</h3><p>段 A 把本卡持有的每一行专家输出写回其源卡。外层循环读 <code>assistInfo</code>，算地址，put 之后立刻 signal（数据与标志位交织，中间用 <code>PipeBarrier</code> 定序）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">WriteBackAndSignal():                          // 对应 ExpertAlltoAllDispatchCopyAdd 一类逻辑</span><br><span class="line">    for row in localExpertOutputRows:          // 按核分工后的子集</span><br><span class="line">        (srcRank, tokenId, k) = assistInfo[row]</span><br><span class="line">        addr = winBase(srcRank)</span><br><span class="line">             + alignedTokenSize * (tokenId * (K + sharedExpertNum) + k)</span><br><span class="line">        ub = DataCopyPad(expandX[row])         // HBM → 片上 Buffer；可选量化</span><br><span class="line">        DataCopyPad(addr, ub)                  // put：写源卡窗口 (token,k) 槽</span><br><span class="line">        PipeBarrier&lt;PIPE_MTE3&gt;()               // 同一通路：数据写先于标志位写</span><br><span class="line">        DataCopy(statusWin(srcRank, tokenId, k), 1.0f)  // signal：32B 对齐写 1.0</span><br></pre></td></tr></table></figure>
+
+<p>写回地址与 dispatch 的写出地址互为镜像：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">// combine 写回</span><br><span class="line">addr = winBase(srcRank)                                    // ① 源卡窗口（srcRank ← 三元组）</span><br><span class="line">     + alignedTokenSize * (tokenId*(K+共享) + k)           // ② 该 token 的第 k 槽</span><br><span class="line"></span><br><span class="line">// dispatch 写出</span><br><span class="line">addr = winBase(dstRank)                                    // 目标专家所在卡（由 expertId 反推）</span><br><span class="line">     + slotSize * (srcRank*expertsPerRank + 本地专家)      // (源,专家) 槽</span><br><span class="line">     + alignedTokenSize * 该专家内 token 序号</span><br></pre></td></tr></table></figure>
+
+<p>槽位键不同，直接决定后续能不能归约：dispatch 按 (源, 本地专家) 分槽，服务按专家连续化；combine 按 (token, k) 分槽，让同一 token 的 K 份在源卡窗口里成组，接收侧可对着这一组做加权和。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>dispatch 写出</th>
+<th>combine 写回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目标卡</td>
+<td>目标专家所在 rank（由 expertId 反推）</td>
+<td>原始源 rank（读三元组第 0 位）</td>
+</tr>
+<tr>
+<td>槽位键</td>
+<td>(源 rank, 目标本地专家)</td>
+<td>(token, k 槽)</td>
+</tr>
+<tr>
+<td>路由来源</td>
+<td>门控 expertIds 现算</td>
+<td>dispatch 落下的三元组，回放</td>
+</tr>
+<tr>
+<td>槽位分组语义</td>
+<td>供按专家连续化</td>
+<td>供按 token 归约</td>
+</tr>
+</tbody></table>
+<p>单行写回的数据路径与 dispatch 的写出对称，只是方向反转、落点改为源卡窗口的 (token,k) 槽：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line">专家卡 Rank t（持有 expandX）          源卡 Rank r（token 原籍）</span><br><span class="line">-----------------------------          -----------------------------</span><br><span class="line">expandX[row]（专家输出）</span><br><span class="line">读回三元组 (r, tau, k)</span><br><span class="line">      | ① MTE2 读入</span><br><span class="line">      v</span><br><span class="line">UB: 专家输出（可选量化）</span><br><span class="line">      |</span><br><span class="line">      | ② DataCopyPad (MTE3)</span><br><span class="line">      | Unified Bus 内存写:</span><br><span class="line">      |   本卡 UB -&gt; 跨芯片 -&gt; 源卡</span><br><span class="line">      +--------------------------&gt;  combine 窗口（Rank r 本卡区）</span><br><span class="line">                                    token=tau 的 K 个槽:</span><br><span class="line">                                      k=0 槽</span><br><span class="line">                                      k=1 槽  &lt;- 写到这</span><br><span class="line">                                      ...</span><br><span class="line">                                      k=K-1 槽</span><br><span class="line"></span><br><span class="line">③ 目标地址 = 源卡窗口基址</span><br><span class="line">           + alignedTokenSize × (tau·(K+共享) + k)</span><br><span class="line">  源卡随后对 tau 的这 K 个槽做门控加权求和 -&gt; XOut[tau]</span><br></pre></td></tr></table></figure>
+
+<p>发起方把原始专家输出写入，不施加任何权重；权重在源卡归约时施加（第 8 节）。这与”归约在目的侧本地完成”的判断（第 3 节）一致：发送端只搬运，加权与求和都留在拥有门控权重的一侧。</p>
+<h3 id="7-完成通知：逐-token-的置位与自旋轮询"><a href="#7-完成通知：逐-token-的置位与自旋轮询" class="headerlink" title="7. 完成通知：逐 token 的置位与自旋轮询"></a>7. 完成通知：逐 token 的置位与自旋轮询</h3><p>单边写不自带通知，combine 同样用标志位表达”已就位”，机制与 dispatch 同构，粒度更细。dispatch 按源 rank 置位，整卡源槽位求和到齐才搬出；combine 按 (token, k 槽) 置位——每写回一个槽就向源卡状态区对应位置写 1.0，源卡按 token 独立求和其 K（含共享专家）个标志位，到齐即可归约该 token。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>dispatch</th>
+<th>combine</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>标志位键</td>
+<td>每个源 rank 一个</td>
+<td>每个 (token, k 槽) 一个</td>
+</tr>
+<tr>
+<td>到达判定</td>
+<td>对源槽位求和 &#x3D;&#x3D; 源 rank 数</td>
+<td>对某 token 的 K（含共享）槽求和 &#x3D;&#x3D; 该 token 有效专家数</td>
+</tr>
+<tr>
+<td>等待粒度</td>
+<td>整卡级（全部源卡到齐才搬出）</td>
+<td>per-token（该 token 的 K 份到齐即可归约）</td>
+</tr>
+<tr>
+<td>归约触发</td>
+<td>无归约</td>
+<td>到齐即归约，扫描跳过未齐 token（边到边）</td>
+</tr>
+</tbody></table>
+<p>按 token 置位后，接收侧可以边到边：扫描本核负责的 token，到齐的立刻归约，未到齐的跳过。对应的等待判定是：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">WaitDispatch(τ) -&gt; bool:                       // 源码同名函数的逻辑摘要</span><br><span class="line">    target = expectedSlots(τ) * 1.0f           // 通常为 K(+共享)；掩码/特殊专家时按有效份数</span><br><span class="line">    s = reduce_sum(read(localStatus[τ].flags))</span><br><span class="line">    if s ≈ target:</span><br><span class="line">        clear localStatus[τ]                   // 清状态，防下一轮误判</span><br><span class="line">        return true</span><br><span class="line">    return false</span><br></pre></td></tr></table></figure>
+
+<p>dispatch 里把 flag 嵌进数据块、逐块检测的变体，取向相同；combine 的归约单位就是 token，粒度自然落在 token 上。</p>
+<p>次序仍不可省，手段和 dispatch 不同。dispatch 靠写状态前的 <code>SyncAll</code>；combine 靠循环内的 <code>PipeBarrier</code>，在同一搬运通路上强制”数据先于标志位”。如果标志位先落地，源卡可能把未写入的槽计进加权和，脏读污染 <span class="math-tex" data-display="0" data-tex="y_t"></span>，这与单边语义”写数据与发通知本身无序、须显式定序”一致 [4]。两卡时序：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">时间   Rank t（专家卡，Vector 核）           Rank r（源卡，Vector 核）</span><br><span class="line">----   -------------------------------     -------------------------------</span><br><span class="line">t0     WriteBackAndSignal:                 CollectAndReduce（扫描本卡 token）:</span><br><span class="line">       逐(token,k) DataCopyPad --&gt; 写 r    读 token tau 的 K 个标志位</span><br><span class="line">       （本卡持有的专家输出行）            Sum -&gt; s</span><br><span class="line">                                           s != 有效专家数 -&gt; 跳过 tau，看下一个</span><br><span class="line">t1     PipeBarrier（该槽数据先落地）       （未到齐则继续扫描其他 token）</span><br><span class="line">       DataCopy 标志位=1.0 --&gt; 写 r 状态区</span><br><span class="line">                                           某轮 tau 的 K 个标志位到齐:</span><br><span class="line">t2                                         s == 有效专家数 -&gt;</span><br><span class="line">                                           带权求和 K 份 -&gt; 写 XOut[tau]</span><br></pre></td></tr></table></figure>
+
+<h3 id="8-接收归约：带权求和与反置换"><a href="#8-接收归约：带权求和与反置换" class="headerlink" title="8. 接收归约：带权求和与反置换"></a>8. 接收归约：带权求和与反置换</h3><p>段 B 是 combine 相对 dispatch 多出来的算力。对每个到齐的 token，源卡按 top-K 槽从本卡窗口读回专家输出，转浮点后乘门控权重并累加，再叠共享专家与特殊专家项，然后写回该 token 的原始位置。核心归约（伪代码）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">WeightedReduce(token τ):</span><br><span class="line">    acc = 0</span><br><span class="line">    for k in [0, K):                              // K 个 MoE 专家</span><br><span class="line">        v   = load(win[τ, k])                     // 读第 k 槽（可选反量化）</span><br><span class="line">        acc += expertScales[τ, k] * v             // 门控加权</span><br><span class="line">    for s in shared_expert_slots:                 // 若启用共享专家</span><br><span class="line">        acc += load(win[τ, s])                    // 通常不乘门控，按结构叠加</span><br><span class="line">    // 特殊专家（若启用）：</span><br><span class="line">    //   零专家 → 跳过</span><br><span class="line">    //   拷贝专家 → acc += scale * oriX[τ]</span><br><span class="line">    //   常量专家 → α1,α2 = softmax(Wc·x 的两路 logit); acc += α1*oriX + α2*v</span><br><span class="line">    XOut[τ] = cast(acc)                           // 反置换：写回原始 token 位置</span><br></pre></td></tr></table></figure>
+
+<p>这里同时做了 dispatch 不做的两件事：归约（K 份合成 1 份）与反置换（写回原始顺序 <code>XOut[τ]</code>）。组成见下表：</p>
+<table>
+<thead>
+<tr>
+<th>组成项</th>
+<th>权重</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>K 个 MoE 专家输出</td>
+<td>门控权重 g_{t,k}</td>
+<td>主体：逐槽读回、乘门控权重、累加</td>
+</tr>
+<tr>
+<td>共享专家输出</td>
+<td>按结构既定</td>
+<td>每 token 恒定叠加（若模型配置共享专家）</td>
+</tr>
+<tr>
+<td>特殊专家（零&#x2F;拷贝&#x2F;常量）</td>
+<td>零跳过 &#x2F; 拷贝按门控权重 &#x2F; 常量专家为 \alpha_1 x+\alpha_2 v（\alpha 由对 Wc·x 的两路 logit 做 softmax 得到）</td>
+<td>结构化专家特例，非典型 MoE 专家</td>
+</tr>
+</tbody></table>
+<p>如果跳过加权、只做等权相加，等价于把门控权重全置 1，MoE 的置信度融合语义就没了。因此归约必须带上门控权重；而权重只在源卡可得，本地归约的判断再次被钉住（第 3 节）。GPU 侧高吞吐 EP 实现同样在目的侧做门控加权求和 [2]，接收侧语义一致。</p>
+<h3 id="9-代价与边界：细粒度占优，大粒度让位"><a href="#9-代价与边界：细粒度占优，大粒度让位" class="headerlink" title="9. 代价与边界：细粒度占优，大粒度让位"></a>9. 代价与边界：细粒度占优，大粒度让位</h3><p>写回、置位、轮询、归约四件事都压在 Vector 核上。combine 期间这些核被这条 kernel 占住；相对 dispatch，接收侧还多一段乘加，负担更重。独立算子模式下，它结束之前本层其余计算无法启动。</p>
+<p>token 少或隐藏维不大时，逐行写回、按 token 边到边归约，首字节时延通常最低；先攒批再交给协处理器，调度开销反而可能压过搬运。总字节量上去以后，全量同步与单核独占会变成瓶颈。CANN 在 A5 上同样提供了 <code>fullmesh_v2</code> 这个同族变体：把标志位内嵌到 512 B 数据块，让接收侧块级边到边，而不必等整卡所有源 rank 到齐。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>fullmesh_v1（默认）</th>
+<th>fullmesh_v2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>数据区与状态区</td>
+<td>分离</td>
+<td>flag 内嵌到 512B 块</td>
+</tr>
+<tr>
+<td>等待粒度</td>
+<td>整卡级：等所有源 rank 到齐</td>
+<td>块级：到一块归约一块</td>
+</tr>
+<tr>
+<td>接收侧空泡</td>
+<td>较大</td>
+<td>较小</td>
+</tr>
+<tr>
+<td>使用限制</td>
+<td>兼容性好</td>
+<td>要求各卡 BS 一致、无 active mask&#x2F;特殊专家</td>
+</tr>
+</tbody></table>
+<p>A5 上当前只开放了 MTE 直写这一族；Atlas A2&#x2F;A3 上还有 <code>fullmesh</code>（AIV 直驱 RDMA）和 <code>hierarchy</code>（跨机分层）等基于队列的实现。这些路径不在 A5 当前芯片形态的支持范围内，本文不展开。</p>
 <p>若在大 EP、大隐藏维下仍用 fullmesh_v1 逐行单边写回并做 per-token 轮询，Vector 核既被访存打满，又要独力归约，还叠不上本层其余计算，通信会独占关键路径。因此细粒度、低时延场景默认走 fullmesh_v1；规模上去以后，在 A5 上可切到 fullmesh_v2 减小接收侧空泡，跨机或超大规模场景则依赖其他平台或后续开放的队列型路径。</p>
-<ol start="10">
-<li><p>结论昇腾 A5 MoE Combine 的 MTE 直写是 Vector 核发起、Unified Bus 内存访存落地、对称窗口上的逆向单边变长 All-to-All，外加目的侧本地带权归约。写回、置位、轮询与 dispatch 同构，分别对应 NVSHMEM 的 put、signal、wait_until；传输层同样是 Load&#x2F;Store，而不是 RDMA 队列。与 dispatch 不同的地方主要在接收侧：dispatch 做按专家连续化与计数，combine 做门控加权求和与反置换，归约落在持有门控权重的目的卡。细粒度、低时延场景里它通常给出更低的首字节时延，代价是四件事串在单一核类型上；规模上去以后，批量同步与 Vector 核独占会变成约束，可在 A5 内切换到 fullmesh_v2 减小空泡，跨机或超大规模场景则依赖其他平台或后续开放的队列型路径。</p>
-</li>
-<li><p>参考文献</p>
-</li>
-</ol>
-<ul>
-<li>Lepikhin, D., et al. “GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding.” ICLR, 2021. arXiv:2006.16668.</li>
+<h3 id="10-结论"><a href="#10-结论" class="headerlink" title="10. 结论"></a>10. 结论</h3><p>昇腾 A5 MoE Combine 的 MTE 直写是 Vector 核发起、Unified Bus 内存访存落地、对称窗口上的逆向单边变长 All-to-All，外加目的侧本地带权归约。写回、置位、轮询与 dispatch 同构，分别对应 NVSHMEM 的 put、signal、wait_until；传输层同样是 Load&#x2F;Store，而不是 RDMA 队列。与 dispatch 不同的地方主要在接收侧：dispatch 做按专家连续化与计数，combine 做门控加权求和与反置换，归约落在持有门控权重的目的卡。细粒度、低时延场景里它通常给出更低的首字节时延，代价是四件事串在单一核类型上；规模上去以后，批量同步与 Vector 核独占会变成约束，可在 A5 内切换到 fullmesh_v2 减小空泡，跨机或超大规模场景则依赖其他平台或后续开放的队列型路径。</p>
+<h3 id="11-参考文献"><a href="#11-参考文献" class="headerlink" title="11. 参考文献"></a>11. 参考文献</h3><ol>
+<li>Lepikhin, D., et al. “GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding.” <em>ICLR</em>, 2021. arXiv:2006.16668.</li>
 <li>NVIDIA. “Scalable Training of Mixture-of-Experts Models with Megatron Core.” arXiv:2603.07685.</li>
 <li>NVIDIA. NVSHMEM Documentation — “Memory Model” and “Signaling Operations”.</li>
 <li>“Demystifying NVSHMEM: A System-Level Analysis on Symmetric Memory and Device-Initiated Operations in GPU Communication.” arXiv:2606.05951.</li>
 <li>华为. CANN AscendC 编程开发指南（公开文档）.</li>
-<li>CANN. ops-transformer（org&#x2F;repo: cann&#x2F;ops-transformer）.说明：本文中所有数字与机制描述均来自上列公开文献或公开开源实现；文中伪代码为对公开实现逻辑的概括，非逐字源码，读者可对照参考文献 [6] 的公开仓查证。</li>
-</ul>
-<p>送礼物</p>
-<p>还没有人送礼物，鼓励一下作者吧</p>
-<p>发布于 2026-07-26 18:14・北京<br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-10-24-moe-combine-mte-direct-write/asset/d83cca87af.jpg" alt="图片"><br>上海靠谱的小批量非标零件精密加工工厂推荐<br>上海精密机械加工厂家，提供四轴五轴CNC加工，覆盖钛合金&#x2F;铝合金&#x2F;不锈钢等材料，支持阳极氧化&#x2F;镀镍等12种表面工…查看详情上海精密机械加工厂家，提供四轴五轴CNC加工，覆盖钛合金&#x2F;铝合金&#x2F;不锈钢等材料，支持阳极氧化&#x2F;镀镍等12种表面工… 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-10-24-moe-combine-mte-direct-write/asset/af2b764574.jpg" alt="图片"><br>莱图加机械加工的广告</p>
-<p>​已赞同 2​​添加评论​12 ​喜欢​分享</p>
-<p>​申请转载​​</p>
+<li>CANN. ops-transformer（org&#x2F;repo: <code>cann/ops-transformer</code>）.</li>
+</ol>
+<p>说明：本文中所有数字与机制描述均来自上列公开文献或公开开源实现；文中伪代码为对公开实现逻辑的概括，非逐字源码，读者可对照参考文献 [6] 的公开仓查证。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2064775467002074308">https://zhuanlan.zhihu.com/p/2064775467002074308</a></li>
 </ul>
@@ -397,7 +724,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -492,6 +819,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>

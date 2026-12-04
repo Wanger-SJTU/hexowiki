@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Tue Dec 01">Tue Dec 01</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,38 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#内存分配">内存分配</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#tcmalloc和jemalloc">tcmalloc和jemalloc</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#内存访问">内存访问</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#顺序访问内存的优化">顺序访问内存的优化</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#并发访问内存的优化">并发访问内存的优化</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#缓存的一致性问题">缓存的一致性问题</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#memory-order-内存序">memory order 内存序</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#理解-memory-order-如何帮助我们">理解 memory order 如何帮助我们</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -266,110 +298,99 @@
 
   <div class="article__content" id="article-content">
     <blockquote>
-<p><strong>【标注】</strong> tags: 性能优化、内存、缓存友好、分配、测量 ｜ 主题：系统与性能&#x2F;性能瓶颈分析 ｜ 摘要：性能优化内存篇——缓存友好数据布局、分配策略与测量手段的系统盘点。 ｜ 联系：与 gperftools Heap Profiler（工具互指）、内存延迟与带宽分析（测量侧）、C++ 内存池（分配侧）构成「盘点-工具-测量-分配」内存优化四线。</p>
+<p><strong>【标注】</strong> tags: 性能优化、内存、缓存友好、分配、测量 ｜ 主题：系统与性能&#x2F;性能瓶颈分析 ｜ 摘要：性能优化内存篇——缓存友好数据布局、分配策略与测量手段的系统盘点。 ｜ 联系：与 gperftools Heap Profiler（工具互指）、内存延迟与带宽分析（测量侧）、C++ 内存池（分配侧）构成「盘点-工具-测量-分配」内存优化四线。<br>一般来说，一个程序的性能构成要件有三点，即算法复杂度、IO开销、并发能力。</p>
 </blockquote>
-<p>性能优化—内存篇<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/a845242255.jpg" alt="图片"><br>easfire</p>
-<p>software engineer</p>
-<p>​关注<br>收录于 · 操作系统</p>
-<p>74 人赞同了该文章</p>
-<p>​目录</p>
-<p>一般来说，一个程序的性能构成要件有三点，即算法复杂度、IO开销、并发能力。</p>
 <p>首要的影响因素是大家都熟悉的算法复杂度。一次核心算法优化和调整，可以对应用性能产生的影响甚至是代差级别的。例如LSM Tree对No-SQL吞吐的提升，又例如事件触发对epoll大并发能力的提升。通过深入利用底层（比如依赖库或指令集）特性，依然能够取得倍数甚至数量级的优化效果。这和近些年体系结构变得越发复杂有很大关联，而这些变化，典型的体现场景就是IO和并发。并发的优化，对于工程经验比较丰富的同学应该已经不陌生了，但是关于IO，尤其是『内存IO』可能需要特别说明一下。</p>
 <p>与代码中显示写出的read&#x2F;write&#x2F;socket等设备IO操作不同，存储系统的IO很容易被忽略，因为这些IO透明地发生在普通CPU指令的背后，</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/a60bf6961e_v2-b3fe7d8d4845defe290ad471ee39cd26_1440w.jpg" alt="图片"><br>虽然已经是十多年前的数据，但是依然可以看出，最快速的L1 cache命中和Main memory访问之间，已经拉开了多个数量级的差距。这些操作并不是在代码中被显式控制的，而是CPU帮助我们透明完成的，在简化编程难度的同时，却也引入了问题。也就是，如果不能良好地适应体系结构的特性，那么看似同样的算法，在常数项上就可能产生数量级的差异。而这种差异因为隐蔽性，恰恰是最容易被新工程师所忽略的。</p>
-<p>内存分配要使用内存，首先就要进行内存分配。进入了c++时代后，随着生命周期管理的便捷化，以及基于class封装的各种便捷容器封装的诞生，运行时的内存申请和释放变得越来越频繁。但是因为地址空间是整个进程所共享的一种资源，在多核心系统中就不得不考虑竞争问题。有相关经验的工程师应该会很快联想到两个著名的内存分配器，tcmalloc和jemalloc，分别来自google和facebook。下面先来对比一下两者的大致原理。</p>
-<p>tcmalloc和jemalloc针对多线程竞争的角度，tcmalloc和jemalloc共同的思路是引入了线程缓存机制。通过一次从后端获取大块内存，放入缓存供线程多次申请，降低对后端的实际竞争强度。而典型的不同点是，当线程缓存被击穿后，tcmalloc采用了单一的page heap（简化了中间的transfer cache和central cache，他们也是全局唯一的）来承载，而jemalloc采用了多个arena（默认甚至超过了服务器核心数）来承载。因此和网上流传的主流评测推导原理一致，在线程数较少，或释放强度较低的情况下，较为简洁的tcmalloc性能稍胜过jemalloc。而在核心数较多、申请释放强度较高的情况下，jemalloc因为锁竞争强度远小于tcmalloc，会表现出较强的性能优势。</p>
-<p>内存访问内存分配完成后，就到了实际进行内存访问的阶段了。一般我们可以将访存需求拆解到两个维度，一个是单线程的连续访问，另一个是多个线程的共享访问。下面就分拆到两个部分来分别谈谈各个维度的性能优化方法。</p>
-<p>顺序访问内存的优化一般来说，当我们要执行大段访存操作时，如果访问地址连续，那么实际效率可以获得提升。典型例如对于容器遍历访问操作，数组组织的数据，相比于比链表组织的数据，一般会有显著的性能优势。其实在内存分配的环节，我们引入的让连续分配（基本也会是连续访问）的空间地址连续性更强，也是出于这一目的。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/758aeb5e46.jpg" alt="图片"></p>
+<p>虽然已经是十多年前的数据，但是依然可以看出，最快速的L1 cache命中和Main memory访问之间，已经拉开了多个数量级的差距。这些操作并不是在代码中被显式控制的，而是CPU帮助我们透明完成的，在简化编程难度的同时，却也引入了问题。也就是，如果不能良好地适应体系结构的特性，那么看似同样的算法，在常数项上就可能产生数量级的差异。而这种差异因为隐蔽性，恰恰是最容易被新工程师所忽略的。</p>
+<h2 id="内存分配"><a href="#内存分配" class="headerlink" title="内存分配"></a>内存分配</h2><p>要使用内存，首先就要进行内存分配。进入了c++时代后，随着生命周期管理的便捷化，以及基于class封装的各种便捷容器封装的诞生，运行时的内存申请和释放变得越来越频繁。但是因为地址空间是整个进程所共享的一种资源，在多核心系统中就不得不考虑竞争问题。有相关经验的工程师应该会很快联想到两个著名的内存分配器，tcmalloc和<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=213283532&content_type=Article&match_order=1&q=jemalloc&zhida_source=entity">jemalloc</a>，分别来自google和facebook。下面先来对比一下两者的大致原理。</p>
+<h3 id="tcmalloc和jemalloc"><a href="#tcmalloc和jemalloc" class="headerlink" title="tcmalloc和jemalloc"></a>tcmalloc和jemalloc</h3><p>针对多线程竞争的角度，tcmalloc和jemalloc共同的思路是引入了线程缓存机制。通过一次从后端获取大块内存，放入缓存供线程多次申请，降低对后端的实际竞争强度。而典型的不同点是，当线程缓存被击穿后，tcmalloc采用了单一的page heap（简化了中间的transfer cache和central cache，他们也是全局唯一的）来承载，而jemalloc采用了多个arena（默认甚至超过了服务器核心数）来承载。因此和网上流传的主流评测推导原理一致，在线程数较少，或释放强度较低的情况下，较为简洁的tcmalloc性能稍胜过jemalloc。而在核心数较多、申请释放强度较高的情况下，jemalloc因为锁竞争强度远小于tcmalloc，会表现出较强的性能优势。</p>
+<h2 id="内存访问"><a href="#内存访问" class="headerlink" title="内存访问"></a>内存访问</h2><p>内存分配完成后，就到了实际进行内存访问的阶段了。一般我们可以将访存需求拆解到两个维度，一个是单线程的连续访问，另一个是多个线程的共享访问。下面就分拆到两个部分来分别谈谈各个维度的性能优化方法。</p>
+<h3 id="顺序访问内存的优化"><a href="#顺序访问内存的优化" class="headerlink" title="顺序访问内存的优化"></a>顺序访问内存的优化</h3><p>一般来说，当我们要执行大段访存操作时，如果访问地址连续，那么实际效率可以获得提升。典型例如对于容器遍历访问操作，数组组织的数据，相比于比链表组织的数据，一般会有显著的性能优势。其实在内存分配的环节，我们引入的让连续分配（基本也会是连续访问）的空间地址连续性更强，也是出于这一目的。</p>
 <p>那么下面我们先来看一看，连续性的访问产生性能差异的原理是什么。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/330c5cf7a5_v2-ce0f902918e33914820024585addcc53_1440w.jpg" alt="图片"><br>当硬件监测到连续地址访问模式出现时，会激活多层预取器开始执行，参考当前负载等因素，将预测将要访问的数据加载到合适的缓存层级当中。这样，当后续访问真实到来的时候，能够从更近的缓存层级中获取到数据，从而加速访问速度。因为L1容量有限，L1的硬件预取步长较短，加速目标主要为了提升L2到L1，而L2和LLC的预取步长相对较长，用于将主存提升到cache。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/0378be935e.jpg" alt="图片"></p>
+<p>当硬件监测到连续地址访问模式出现时，会激活多层预取器开始执行，参考当前负载等因素，将预测将要访问的数据加载到合适的缓存层级当中。这样，当后续访问真实到来的时候，能够从更近的缓存层级中获取到数据，从而加速访问速度。因为L1容量有限，L1的硬件预取步长较短，加速目标主要为了提升L2到L1，而L2和LLC的预取步长相对较长，用于将主存提升到cache。</p>
 <p>在这里局部性概念其实充当了软硬件交互的某种约定，因为程序天然的访问模式总有一些局部性，硬件厂商就通过预测程序设计的局部性，来尽力加速这种模式的访问请求，力求做到通用提升性能。而软件设计师，则通过尽力让设计呈现更多的局部性，来激活硬件厂商设计的优化路径，使具体程序性能得到进一步优化。某种意义上讲，这不失为一个相生相伴的循环促进。</p>
-<p>easfire：操作系统 · 虚拟内存 1（局部性 页面置换 缺页中断）</p>
-<p>并发访问内存的优化提到并发访问，可能要先从一个概念，缓存行（cache line）说起。</p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/496258630">easfire：操作系统 · 虚拟内存 1（局部性&amp;页面置换&amp;缺页中断）</a></p>
+<h3 id="并发访问内存的优化"><a href="#并发访问内存的优化" class="headerlink" title="并发访问内存的优化"></a>并发访问内存的优化</h3><p>提到并发访问，可能要先从一个概念，缓存行（cache line）说起。</p>
 <p>为了避免频繁的主存交互，其实缓存体系采用了类似malloc的方法，即划分一个最小单元，叫做缓存行（主流CPU上一般64Bytes），所有内存到缓存的操作，以缓存行为单位整块完成。例如对于连续访问来说，第一个Byte的访问就会触发全部64Bytes 数据都进入L1，后续的63Bytes 访问就可以直接由L1提供服务了。所以，并发访问中的第一个问题就是要考虑缓存行隔离，也就是一般可以认为，位于不同的两个缓存行的数据，是可以被真正独立加载&#x2F;淘汰和转移的（因为cache间流转的最小单位是一个cache line）。</p>
 <p>典型的问题一般叫做false share现象，也就是不慎将两个本无竞争的数据，放置在一个缓存行内，导致因为体系结构的原因，引入了『本不存在的竞争』。</p>
-<p>缓存的一致性问题排除了false share现象之后，其余就是真正的共享问题了，也就是确实需要位于同一个缓存行内的数据（往往就是同一个数据），多个核心都要修改的场景。由于在多核心系统中cache存在多份，因此就需要考虑这多个副本间一致性的问题。这个一致性一般由一套状态机协议保证（MESI及其变体）。</p>
+<h3 id="缓存的一致性问题"><a href="#缓存的一致性问题" class="headerlink" title="缓存的一致性问题"></a>缓存的一致性问题</h3><p>排除了false share现象之后，其余就是真正的共享问题了，也就是确实需要位于同一个缓存行内的数据（往往就是同一个数据），多个核心都要修改的场景。由于在多核心系统中cache存在多份，因此就需要考虑这多个副本间一致性的问题。这个一致性一般由一套状态机协议保证（<a href="https://link.zhihu.com/?target=https://en.wikipedia.org/wiki/MESI_protocol">MESI</a>及其变体）。</p>
 <p>大体是，当竞争写入发生时，需要竞争所有权，未获得所有权的CPU核，只能等待同步到修改的最新结果之后，才能继续自己的修改。这里要提一下的是有个流传甚广的说法是，因为缓存系统的引入，带来了不一致，所以引发了各种多线程可见性问题。这么说其实有失偏颇，MESI本质上是一个『一致性』协议，也就是遵守协议的缓存系统，其实，对上层CPU多个核心做到了顺序一致性。比如对比一下就能发现，缓存在竞争时表现出来的处理动作，其实和只有主存时是一致的。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/fa039533a2.jpg" alt="图片"><br>只是阻塞点从竞争一个物理主存单元的写入，转移到了虽然是多个缓存物理单元，但是通过协议竞争独占上。不过，正因为竞争阻塞情况并没有缓解，所以cache的引入其实搭配了另一个部件也就是写缓冲（store buffer）。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/3e034f8009_v2-0faf9a3cc53cf1256570b35527bfba86_1440w.jpg" alt="图片"><br>写缓冲的引入，真正开始带来的可见性问题。</p>
-<p>以x86为例，当多核发生写竞争时，未取得所有权的写操作虽然无法生效到缓存层，但是可以在改为等待在写缓冲中。而CPU在一般情况下，可以避免等待而先开始后续指令的执行，也就是虽然CPU看来是先进行了写指令，后进行读指令，但是对缓存而言，先进行的是读指令，而写指令被阻塞到缓存重新同步之后才能进行。要注意，如果聚焦到缓存交互界面，整体依然是保证了顺序一致，但是在指令交互界面，顺序发生了颠倒。这就是典型的StoreLoad乱序成了LoadStore，也是x86上唯一的一个乱序场景。而针对典型的RISC系统来说（arm&#x2F;power），为了流水线并行度更高，一般不承诺写缓冲FIFO，当一个写操作卡在写缓冲之后，后续的写操作也可能被先处理，进一步造成 StoreStore乱序。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/13867194ee.jpg" alt="图片"></p>
+<p>只是阻塞点从竞争一个物理主存单元的写入，转移到了虽然是多个缓存物理单元，但是通过协议竞争独占上。不过，正因为竞争阻塞情况并没有缓解，所以cache的引入其实搭配了另一个部件也就是写缓冲（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=213283532&content_type=Article&match_order=1&q=store+buffer&zhida_source=entity">store buffer</a>）。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/c964940f78.jpg" alt="图片"></p>
+<p>写缓冲的引入，真正开始带来的可见性问题。</p>
+<p>以x86为例，当多核发生写竞争时，未取得所有权的写操作虽然无法生效到缓存层，但是可以在改为等待在写缓冲中。而CPU在一般情况下，可以避免等待而先开始后续指令的执行，也就是虽然CPU看来是先进行了写指令，后进行读指令，但是对缓存而言，先进行的是读指令，而写指令被阻塞到缓存重新同步之后才能进行。要注意，如果聚焦到缓存交互界面，整体依然是保证了顺序一致，但是在指令交互界面，顺序发生了颠倒。这就是典型的<strong>StoreLoad乱序成了LoadStore</strong>，也是x86上唯一的一个乱序场景。而针对典型的RISC系统来说（arm&#x2F;power），为了流水线并行度更高，一般不承诺写缓冲FIFO，当一个写操作卡在写缓冲之后，后续的写操作也可能被先处理，进一步造成 <strong>StoreStore乱序</strong>。</p>
 <p>写缓冲的引入，让竞争出现后不会立即阻塞指令流，可以容忍直到缓冲写满。但因为缓存写入完成需要周知所有L1执行作废操作完成，随着核心增多，会出现部分L1作废长尾阻塞写缓冲的情况。因此一些RISC系统引入了进一步的缓冲机制。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/3bc0b56ebf_v2-d177f1f80d77bbb7001e1519d2bd3ecd_1440w.jpg" alt="图片"><br>进一步的缓冲机制一般叫做失效队列，也就是当一个写操作只要将失效消息投递到每个L1的失效队列即视为完成，失效操作长尾不再影响写入。这一步改动甚至确实地部分破坏了缓存一致性，也就是除非一个核心等待当前失效消息排空，否则可能读取到过期数据。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/7e86be3f91.jpg" alt="图片"></p>
+<p>进一步的缓冲机制一般叫做失效队列，也就是当一个写操作只要将失效消息投递到每个L1的失效队列即视为完成，失效操作长尾不再影响写入。这一步改动甚至确实地部分破坏了缓存一致性，也就是除非一个核心等待当前失效消息排空，否则可能读取到过期数据。</p>
 <p>到这里已经可以感受到，为了对大量常规操作进行优化，近代体系结构设计中引入了多个影响一致性的机制。但是为了能够构建正确的跨线程同步，某些关键节点上的一致性又是必不可少的。</p>
-<p>因此，配套的功能指令应运而生，例如x86下mfence用于指导后续load等待写缓冲全部生效，armv8的lda用于确保后续load等待invalid生效完成等。这一层因为和机型与指令设计强相关，而且指令的配套使用又能带来多种不同的内存可见性效果。这就大幅增加了工程师编写正确一致性程序的成本，而且难以保证跨平台可移植。于是就到了标准化发挥作用的时候了，这个关于内存一致性领域的标准化规范，就是内存序（memory order）。</p>
-<p>memory order 内存序作为一种协议机制，内存序和其他协议类似，主要承担了明确定义接口层功能的作用。体系结构专家从物理层面的优化手段中，抽象总结出了多个不同层级的逻辑一致性等级来进行刻画表达。这种抽象成为了公用边界标准之后，硬件和软件研发者就可以独立开展各自的优化工作，而最终形成跨平台通用解决方案。</p>
+<p>因此，配套的功能指令应运而生，例如x86下mfence用于指导后续load等待写缓冲全部生效，armv8的lda用于确保后续load等待invalid生效完成等。这一层因为和机型与指令设计强相关，而且指令的配套使用又能带来多种不同的内存可见性效果。这就大幅增加了工程师编写正确一致性程序的成本，而且难以保证跨平台可移植。于是就到了标准化发挥作用的时候了，这个关于内存一致性领域的标准化规范，就是内存序（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=213283532&content_type=Article&match_order=1&q=memory+order&zhida_source=entity">memory order</a>）。</p>
+<h3 id="memory-order-内存序"><a href="#memory-order-内存序" class="headerlink" title="memory order 内存序"></a>memory order 内存序</h3><p>作为一种协议机制，内存序和其他协议类似，主要承担了明确定义接口层功能的作用。体系结构专家从物理层面的优化手段中，抽象总结出了多个不同层级的逻辑一致性等级来进行刻画表达。这种抽象成为了公用边界标准之后，硬件和软件研发者就可以独立开展各自的优化工作，而最终形成跨平台通用解决方案。</p>
 <p>对于硬件研发者来说，只要能够最终设计一些特定的指令或指令组合，支持能够实现这些内存序规范的功能，那么任意的设计扩展原理上都是可行的，不用考虑有软件兼容性风险。同样，对于软件研发者来说，只要按照标准的逻辑层来理解一致性，并使用正确的内存序，就可以不用关注底层平台细节，写出跨平台兼容的多线程程序。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/07c8dcec68.jpg" alt="图片"><br>在这个样例中可以看到，在编译层，默认对于无关指令，会进行一定程度的顺序调整（不影响正确性的前提下）。另一方面，编译器默认可以假定不受其他线程影响，因此同一个数据连续的多次内存访问可以省略。</p>
-<p>easfire：C++ · 多线程编程 3 （结构体&#x2F; 条件变量&#x2F; 原子操作）</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/96198468f3.jpg" alt="图片"></p>
+<p>在这个样例中可以看到，在编译层，默认对于无关指令，会进行一定程度的顺序调整（不影响正确性的前提下）。另一方面，编译器默认可以假定不受其他线程影响，因此同一个数据连续的多次内存访问可以省略。</p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/519837198">easfire：C++ · 多线程编程 3 （结构体&#x2F; 条件变量&#x2F; 原子操作）</a></p>
 <ul>
-<li>relaxed下面看一下最基础的内存序等级，relaxed。</li>
+<li>relaxed</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/242e5fb903_v2-e5a4f5e3f207527a845bb6d3fe7ab914_1440w.jpg" alt="图片"><br>在使用了基础的内存序等级relaxed之后，编译器不再假设不受其他线程影响，每个循环都会重新加载flag。另外可以观测到flag和payload的乱序被恢复了，不过原理上relaxed并不保证顺序，也就是这个顺序并不是一个编译器的保证承诺。总体来说，relaxed等级和普通的读写操作区别不大，只是保证了对应的内存访问不可省略。</p>
+<p>下面看一下最基础的内存序等级，relaxed。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/4d39193cfe.jpg" alt="图片"></p>
+<p>在使用了基础的内存序等级relaxed之后，编译器不再假设不受其他线程影响，每个循环都会重新加载flag。另外可以观测到flag和payload的乱序被恢复了，不过原理上relaxed并不保证顺序，也就是这个顺序并不是一个编译器的保证承诺。总体来说，relaxed等级和普通的读写操作区别不大，只是保证了对应的内存访问不可省略。</p>
 <ul>
-<li><p>consume-release更进一步的内存序等级是consume-release，不过当前没有对应的实现案例，一般都被默认提升到了下一个等级，也就是第一个真实有意义的内存序等级acquire-release。先从原理上讲，一般可以按照满足条件&#x2F;给出承诺的方式来简化理解，即：</p>
-</li>
-<li><p>要求：对同一变量M分别进行写（release）A和读（acquire）B，B读到了A写入的值。</p>
-</li>
-<li><p>承诺：A之前的所有其他写操作，对B之后的读操作可见。</p>
-</li>
-<li><p>实际影响：</p>
-</li>
-<li><p>涉及到的操作不会发生穿越A&#x2F;B操作的重排；</p>
-</li>
-<li><p>X86：无额外指令；</p>
-</li>
-<li><p>ARMv8：A之前排空store buffer，B之后排空invalid queue，A&#x2F;B保序；</p>
-</li>
-<li><p>ARMv7 Power：A之前全屏障，B之后全屏障。由于x86默认内存序不低于acquire-release，这里用ARMv8汇编来演示效果。可以看出对应指令发生了替换，从st&#x2F;ld变更到了stl&#x2F;lda，从而利用armv8的体系结构实现了相应的内存序语义。</p>
-</li>
+<li>consume-release</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/3bba4ce128.jpg" alt="图片"></p>
+<p>更进一步的内存序等级是consume-release，不过当前没有对应的实现案例，一般都被默认提升到了下一个等级，也就是第一个真实有意义的内存序等级acquire-release。先从原理上讲，一般可以按照满足条件&#x2F;给出承诺的方式来简化理解，即：</p>
 <ul>
-<li><p>sequentially-consistent再进一步的内存序，就是最强的一级sequentially-consistent，其实就是恢复到了MESI的承诺等级，即顺序一致。同样可以按照满足条件&#x2F;给出承诺的方式来简化理解，即：</p>
-</li>
-<li><p>要求：对两个变量M，N的（Sequentially Consistent）写操作Am，An。在任意线程中，通过（Sequentially Consistent）的读操作观测到Am先于An。</p>
-</li>
-<li><p>承诺：在其他线程通过（Sequentially Consistent）的读操作B也会观测到Am先于An。</p>
-</li>
-<li><p>实际影响：</p>
-</li>
-<li><p>X86：Am和An之后清空store buffer，读操作B无额外指令；</p>
-</li>
-<li><p>ARMv8：Am和An之前排空store buffer， B之后排空invalid queue，A&#x2F;B保序；</p>
-</li>
-<li><p>ARMv7：Am和An前后全屏障，B之后全屏障；</p>
-</li>
-<li><p>POWER：Am和An前全屏障，B前后全屏障。<br>值得注意的是，ARMv8开始，特意优化了sequentially-consistent等级，省略了全屏障成本。推测是因为顺序一致在std::atomic实现中作为默认等级提供，为了通用意义上提升性能做了专门的优化。</p>
-</li>
+<li>**要求：**对同一变量M分别进行写（release）A和读（acquire）B，B读到了A写入的值。</li>
+<li>**承诺：**A之前的所有其他写操作，对B之后的读操作可见。</li>
+<li><strong>实际影响：</strong></li>
 </ul>
-<p>理解 memory order 如何帮助我们先给出一个基本测试的结论，看一下一组对比数据：</p>
+<ol>
+<li>涉及到的操作不会发生穿越A&#x2F;B操作的重排；</li>
+<li>X86：无额外指令；</li>
+<li>ARMv8：A之前排空store buffer，B之后排空invalid queue，A&#x2F;B保序；</li>
+<li>ARMv7&amp;Power：A之前全屏障，B之后全屏障。</li>
+</ol>
+<p>由于x86默认内存序不低于acquire-release，这里用ARMv8汇编来演示效果。可以看出对应指令发生了替换，从st&#x2F;ld变更到了stl&#x2F;lda，从而利用armv8的体系结构实现了相应的内存序语义。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/dcd1f517cb.jpg" alt="图片"></p>
 <ul>
+<li>sequentially-consistent</li>
+</ul>
+<p>再进一步的内存序，就是最强的一级sequentially-consistent，其实就是恢复到了MESI的承诺等级，即顺序一致。同样可以按照满足条件&#x2F;给出承诺的方式来简化理解，即：</p>
+<ul>
+<li>**要求：**对两个变量M，N的（Sequentially Consistent）写操作Am，An。在任意线程中，通过（Sequentially Consistent）的读操作观测到Am先于An。</li>
+<li>**承诺：**在其他线程通过（Sequentially Consistent）的读操作B也会观测到Am先于An。</li>
+<li><strong>实际影响：</strong></li>
+</ul>
+<ol>
+<li>X86：Am和An之后清空store buffer，读操作B无额外指令；</li>
+<li>ARMv8：Am和An之前排空store buffer， B之后排空invalid queue，A&#x2F;B保序；</li>
+<li>ARMv7：Am和An前后全屏障，B之后全屏障；</li>
+<li>POWER：Am和An前全屏障，B前后全屏障。</li>
+</ol>
+<p>值得注意的是，ARMv8开始，特意优化了sequentially-consistent等级，省略了全屏障成本。推测是因为顺序一致在std::atomic实现中作为默认等级提供，为了通用意义上提升性能做了专门的优化。</p>
+<h3 id="理解-memory-order-如何帮助我们"><a href="#理解-memory-order-如何帮助我们" class="headerlink" title="理解 memory order 如何帮助我们"></a>理解 memory order 如何帮助我们</h3><p>先给出一个基本测试的结论，看一下一组对比数据：</p>
+<ol>
 <li>多线程竞争写入近邻地址sequentially-consistent：0.71单位时间</li>
 <li>多线程竞争写入近邻地址release：0.006单位时间</li>
 <li>多线程竞争写入cache line隔离地址sequentially-consistent：0.38单位时间</li>
-<li>多线程竞争写入cache line隔离地址release：0.02单位时间这里可以看出，做cache line隔离，对于sequentially-consistent内存序下，有一定的收益，但是对release内存序，反而有负效果。这是由于release内存序下，因为没有强内存屏障，写缓冲起到了竞争缓解的作用。而在充分缓解了竞争之后，因为cache line隔离引入了相同吞吐下更多cache line的传输交互，反而开销变大。</li>
-</ul>
+<li>多线程竞争写入cache line隔离地址release：0.02单位时间</li>
+</ol>
+<p>这里可以看出，做cache line隔离，对于sequentially-consistent内存序下，有一定的收益，但是对release内存序，反而有负效果。这是由于release内存序下，因为没有强内存屏障，写缓冲起到了竞争缓解的作用。而在充分缓解了竞争之后，因为cache line隔离引入了相同吞吐下更多cache line的传输交互，反而开销变大。</p>
 <p>在这个信息指导下，我们在实现无锁队列时，采用了循环数组 + 分槽位版本号的模式来实现。因为队列操作只需要acquire-release等级，分槽位版本号间无需采用cache line隔离模式设计，整体达到了比较高的并发性能。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/736768d6c1_v2-d3c2a24db4a510ad0e3268c143dbd956_1440w.jpg" alt="图片"></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/a7a25e539c.jpg" alt="图片"></p>
 <p>参考资料：</p>
-<p>百度C++工程师的那些极限优化（内存篇）</p>
-<p><a target="_blank" rel="noopener" href="https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf">https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf</a></p>
-<p>TCMalloc Overview</p>
-<p>UncP：JeMalloc</p>
-<p>hellocode：图解 TCMalloc</p>
-<p>easfire：操作系统 · 虚拟内存 1（局部性 页面置换 缺页中断）</p>
-<p><a target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/MESI_protocol">https://en.wikipedia.org/wiki/MESI_protocol</a></p>
-<p>std::memory_order - cppreference.com</p>
-<p>所属专栏 · 2022-09-14 14:15 更新<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/44fa8ba141.jpg" alt="图片">操作系统<br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/80f0366cbb_v2-b71553b876f239421a6e33f1e014b48d_l.jpg_source_172ae18b" alt="图片">easfire</p>
-<p>34 篇内容 · 173 赞同</p>
-<p>订阅<br>最热内容 ·<br>内存中的 Buffer&#x2F;Cache</p>
-<p>编辑于 2022-09-19 16:08<br>内存管理</p>
-<p>内存（RAM）</p>
-<p>java 内存</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/b473a45cf6_v2-7eb3455e176c80f22cccb0fe4cbfd0b0_bh.webp_source_d6434cab" alt="图片"><br>上海靠谱的小批量非标零件精密加工工厂推荐<br>上海精密机械加工厂家，提供四轴五轴CNC加工，覆盖钛合金&#x2F;铝合金&#x2F;不锈钢等材料，支持阳极氧化&#x2F;镀镍等12种表面工…查看详情上海精密机械加工厂家，提供四轴五轴CNC加工，覆盖钛合金&#x2F;铝合金&#x2F;不锈钢等材料，支持阳极氧化&#x2F;镀镍等12种表面工… 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E6%80%A7%E8%83%BD%E7%93%B6%E9%A2%88%E5%88%86%E6%9E%90/2026-XX-performance-optimization-memory-chapter/asset/af2b764574_v2-06d4547bb149a1405b7a7734974fd66d_xl.webp_source_d6434cab" alt="图片"><br>莱图加机械加工的广告</p>
-<p>​赞同 74​​添加评论​276 ​21 ​分享</p>
-<p>​申请转载​​</p>
+<p><a href="https://link.zhihu.com/?target=https://mp.weixin.qq.com/s?__biz=Mzg5MjU0NTI5OQ==&mid=2247489076&idx=1&sn=748bf716d94d5ed2739ea8a9385cd4a6&chksm=c03d2648f74aaf5e11298cf450c3453a273eb6d2161bc90e411b6d62fa0c1b96a45e411af805&token=1987775079&lang=zh_CN&scene=21%23wechat_redirect">百度C++工程师的那些极限优化（内存篇）</a></p>
+<p><a href="https://link.zhihu.com/?target=https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf">https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf</a></p>
+<p><a href="https://link.zhihu.com/?target=https://google.github.io/tcmalloc/overview.html">TCMalloc Overview</a></p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/48957114">UncP：JeMalloc</a></p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/29216091">hellocode：图解 TCMalloc</a></p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/496258630">easfire：操作系统 · 虚拟内存 1（局部性&amp;页面置换&amp;缺页中断）</a></p>
+<p><a href="https://link.zhihu.com/?target=https://en.wikipedia.org/wiki/MESI_protocol">https://en.wikipedia.org/wiki/MESI_protocol</a></p>
+<p><a href="https://link.zhihu.com/?target=https://en.cppreference.com/w/cpp/atomic/memory_order">std::memory_order - cppreference.com</a></p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf">https://www.cs.cornell.edu/projects/ladis2009/talks/dean-keynote-ladis2009.pdf</a></li>
 </ul>
@@ -416,7 +437,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Tue Dec 01。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

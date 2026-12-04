@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,26 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#1-前言">1.前言</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#2-展开">2.展开</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-1-性能瓶颈">2.1 性能瓶颈</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-2-为啥我一个模型用10个core有时跑的还没有-8个core快">2.2 为啥我一个模型用10个core有时跑的还没有 8个core快</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-3-编译器生效">2.3 编译器生效</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,82 +288,209 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: NPU、多核算子、Tiling、负载均衡、AI Core ｜ 主题：计算机体系结构&#x2F;AI 芯片与 NPU ｜ 摘要：以小问题切入 NPU 多核算子的 tiling——多 AICore 数据划分与均衡策略。 ｜ 联系：与 Tiling切分原理、AI处理器设计(4) 同目录成「设计-原理-实践」三联。</p>
 </blockquote>
-<p>今日小问题-npu多core算子的tiling</p>
-<p>王多鱼-加油</p>
-<p>LLM believer .All in AI.</p>
-<p>收录于 · sysML</p>
-<p>21 人赞同了该文章</p>
-<p>​目录</p>
-<p>1.前言<br>我一直按照gpu的方式理解npu。导致我一直不理解npu的算子在一个计算core上跑和在多个计算core上跑的区别。这里的npu计算core可以等价于有vector 计算硬件+matrix计算硬件+L1 cache的一个计算资源聚合体。我们都知道基于cuda模型，你的算子的simt是对齐到thread的，你的不同block还是要对到thread来承载数据的。所以我一直不理解一个nchw的矩阵在多个模型算子计算过程中，到底是如何从单个计算core扩展到多个计算core的。</p>
-<p>2.展开<br>因为nchw的尺寸是大于计算core的matrix计算的尺寸的，所以还是要把计算的矩阵block tiling为合适的tile。如果我把这些tile全部都给到一个计算core，那个这个计算core就全部都计算。因为车端推理模型是一帧一帧的顺序推理，前后算子有输入和输出的因果，所以算子本身没有办法并行。那用充分利用多个计算core的计算能力，就得从一次计算来入手。所以可以按照batch&#x2F;c&#x2F;hw轴来切矩阵，切完的矩阵在core上做tiling。</p>
+<h2 id="1-前言"><a href="#1-前言" class="headerlink" title="1.前言"></a>1.前言</h2><p>我一直按照gpu的方式理解npu。导致我一直不理解npu的算子在一个计算core上跑和在多个计算core上跑的区别。这里的npu计算core可以等价于有vector 计算硬件+<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=matrix&zhida_source=entity">matrix</a>计算硬件+<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=L1+cache&zhida_source=entity">L1 cache</a>的一个计算资源聚合体。我们都知道基于cuda模型，你的算子的simt是对齐到thread的，你的不同block还是要对到thread来承载数据的。所以我一直不理解一个nchw的矩阵在多个模型算子计算过程中，<strong>到底是如何从单个计算core扩展到多个计算core的。</strong></p>
+<h2 id="2-展开"><a href="#2-展开" class="headerlink" title="2.展开"></a>2.展开</h2><p>因为nchw的尺寸是大于计算core的matrix计算的尺寸的，所以还是要把计算的矩阵block <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=tiling&zhida_source=entity">tiling</a>为合适的tile。如果我把这些tile全部都给到一个计算core，那个这个计算core就全部都计算。因为车端推理模型是一帧一帧的顺序推理，前后算子有输入和输出的因果，所以算子本身没有办法并行。那用充分利用多个计算core的计算能力，就得从一次计算来入手。所以可以按照batch&#x2F;c&#x2F;hw轴来切矩阵，切完的矩阵在core上做tiling。</p>
 <p>一张图：NCHW → 多核 → 单核 tiling</p>
-<p>NCHW 特征图<br>├─ 切 Batch（N）→ 每个 cluster 管一个 n′<br>│  ├─ 切 Channel（C）→ 每个 core 管一个 c′<br>│  │  ├─ 切 H×W → 每个 core 再按 h′w′ 做二维 tiling<br>│  │  │  ├─ 最里层把 k×k 卷积窗&#x2F;矩阵乘送进<br>│  │  │  │  Matrix Unit（固定 16×16 &#x2F; 32×32 &#x2F; 64×64）<br>│  │  │  │  Vector Unit 做 bias+relu…<br>│  │  │  │  L1 缓存驻留 tile，double-buffer  prefetch<br>│  │  │  │  算完写回 L2&#x2F;Global，发 doorbell 通知下游 core</p>
-<p>等于把多个core当成整体计算资源来规划矩阵计算了。</p>
-<p>2.1 性能瓶颈<br>我们明白npu怎么多core计算后，其实我们下一步就关心性能瓶颈了。</p>
-<p>层级单核容量整芯片总容量理论带宽单核延迟 (clk)算术强度底线<em>最易出现的瓶颈表现Vector Reg File1 KB16 KB≈ 4 TB&#x2F;s0—编译器自动分配，用户无感Matrix Reg File2 KB32 KB≈ 6 TB&#x2F;s0—同上L1 SRAM (core local)128 KB2 MB1.2 TB&#x2F;s1220 FLOP&#x2F;Bytetile   16×16 时复用不够，DMA 等待L2 SRAM (shared)—2 MB256 GB&#x2F;s90120 FLOP&#x2F;Byte容量爆 or 带宽爆，最常见第一墙LPDDR5 (sys mem)—8–16 GB51.2 GB&#x2F;s400+400 FLOP&#x2F;Bytebatch 大 &#x2F; 融合失败时 DDR 100 %我们应该能找到一个最佳的算术强度的线，这里</em>算术强度底线 &#x3D; 要喂饱该级带宽所需的最低 FLOP&#x2F;Byte；实测值低于它就一定“叫饿”。</p>
+<p>NCHW 特征图<br>├─ 切 Batch（N）→ 每个 cluster 管一个 n′<br>│ ├─ 切 Channel（C）→ 每个 core 管一个 c′<br>│ │ ├─ 切 H×W → 每个 core 再按 h′w′ 做二维 tiling<br>│ │ │ ├─ 最里层把 k×k 卷积窗&#x2F;矩阵乘送进<br>│ │ │ │ <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=Matrix+Unit&zhida_source=entity">Matrix Unit</a>（固定 16×16 &#x2F; 32×32 &#x2F; 64×64）<br>│ │ │ │ <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=Vector+Unit&zhida_source=entity">Vector Unit</a> 做 bias+relu…<br>│ │ │ │ L1 缓存驻留 tile，double-buffer prefetch<br>│ │ │ │ 算完写回 L2&#x2F;Global，发 doorbell 通知下游 core</p>
+<p><strong>等于把多个core当成整体计算资源来规划矩阵计算了。</strong></p>
+<h3 id="2-1-性能瓶颈"><a href="#2-1-性能瓶颈" class="headerlink" title="2.1 性能瓶颈"></a>2.1 性能瓶颈</h3><p>我们明白npu怎么多core计算后，其实我们下一步就关心性能瓶颈了。</p>
+<table>
+<thead>
+<tr>
+<th>层级</th>
+<th>单核容量</th>
+<th>整芯片总容量</th>
+<th>理论带宽</th>
+<th>单核延迟 (clk)</th>
+<th>算术强度底线*</th>
+<th>最易出现的瓶颈表现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Vector Reg File</td>
+<td>1 KB</td>
+<td>16 KB</td>
+<td>≈ 4 TB&#x2F;s</td>
+<td>0</td>
+<td>—</td>
+<td>编译器自动分配，用户无感</td>
+</tr>
+<tr>
+<td>Matrix Reg File</td>
+<td>2 KB</td>
+<td>32 KB</td>
+<td>≈ 6 TB&#x2F;s</td>
+<td>0</td>
+<td>—</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>L1 SRAM (core local)</td>
+<td>128 KB</td>
+<td>2 MB</td>
+<td>1.2 TB&#x2F;s</td>
+<td>12</td>
+<td>20 FLOP&#x2F;Byte</td>
+<td>tile &lt; 16×16 时复用不够，DMA 等待</td>
+</tr>
+<tr>
+<td><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=L2+SRAM&zhida_source=entity">L2 SRAM</a> (shared)</td>
+<td>—</td>
+<td>2 MB</td>
+<td>256 GB&#x2F;s</td>
+<td>90</td>
+<td>120 FLOP&#x2F;Byte</td>
+<td>容量爆 or 带宽爆，最常见第一墙</td>
+</tr>
+<tr>
+<td>LPDDR5 (sys mem)</td>
+<td>—</td>
+<td>8–16 GB</td>
+<td>51.2 GB&#x2F;s</td>
+<td>400+</td>
+<td>400 FLOP&#x2F;Byte</td>
+<td>batch 大 &#x2F; 融合失败时 DDR 100 %</td>
+</tr>
+</tbody></table>
+<p>我们应该能找到一个最佳的算术强度的线，这里*算术强度底线 &#x3D; 要喂饱该级带宽所需的最低 FLOP&#x2F;Byte；实测值低于它就一定“叫饿”。</p>
 <p>使用方式：</p>
-<ul>
-<li>跑一次算子，把 FLOP ÷ (L2 流量) 算出来；</li>
-<li>对照最后一列，立刻知道该继续拆 K&#x2F;H&#x2F;W（ 120）还是去融算子&#x2F;加 batch（ 120）。<br>2.2 为啥我一个模型用10个core有时跑的还没有 8个core快<br>10 核反而比 8 核慢，99 % 不是算力不够，而是“把 L2 这条本来就很窄的桥，让 10 辆车同时挤上去”——带宽被抢，cache 抖，同步开销放大，最后整体 IPC 掉坑。</li>
-</ul>
+<ol>
+<li>跑一次算子，把 <code>FLOP ÷ (L2 流量)</code> 算出来；</li>
+<li>对照最后一列，立刻知道该继续拆 K&#x2F;H&#x2F;W（&lt;120）还是去融算子&#x2F;加 batch（&gt;120）。</li>
+</ol>
+<h3 id="2-2-为啥我一个模型用10个core有时跑的还没有-8个core快"><a href="#2-2-为啥我一个模型用10个core有时跑的还没有-8个core快" class="headerlink" title="2.2 为啥我一个模型用10个core有时跑的还没有 8个core快"></a>2.2 为啥我一个模型用10个core有时跑的还没有 8个core快</h3><p>10 核反而比 8 核慢，99 % 不是算力不够，而是**“把 L2 这条本来就很窄的桥，让 10 辆车同时挤上去”**——带宽被抢，cache 抖，同步开销放大，最后整体 IPC 掉坑。</p>
 <p>几种可能：</p>
-<p>1）L2 带宽争抢（A 类）<br>车端 NPU 的 L2 是全芯片共享 256 GB&#x2F;s，不是 per-core！<br>8 core 时每核平均 32 GB&#x2F;s，10 core 就只剩 25 GB&#x2F;s。<br>当你的算子算术强度刚好踩线（≈ 120 FLOP&#x2F;Byte），8 核还能“喂饱”，10 核直接线性地每人少吃 20 % 数据 → pipeline stall，IPC 掉 15-20 %，wall-time 反而更长。</p>
+<p>1）L2 带宽争抢（A 类）<br>车端 NPU 的 L2 是<strong>全芯片共享</strong> 256 GB&#x2F;s，不是 per-core！<br>8 core 时每核平均 32 GB&#x2F;s，10 core 就只剩 25 GB&#x2F;s。<br>当你的算子算术强度刚好踩线（≈ 120 FLOP&#x2F;Byte），8 核还能“喂饱”，10 核直接<strong>线性地每人少吃 20 % 数据</strong> → pipeline stall，IPC 掉 15-20 %，wall-time 反而更长。</p>
 <p>2）L2 容量抖—DDR 反弹（B 类）</p>
 <ul>
-<li><p>单核 working set（ifmap tile + ofmap tile + weight slice）在 8 核时刚好 1.8 MB，留 0.2 MB 给 prefetch；</p>
-</li>
-<li><p>换成 10 核，每核 OC 切片变薄，tile 数量 ↑ 25 %，总 working set 涨到 2.3 MB   2 MB；</p>
-</li>
-<li><p>触发强制 evict（L2&#x2F;SRAM 容量满了），tile 来回踢到 DDR，带宽从 20 GB&#x2F;s 飙到 45 GB&#x2F;s，延迟暴涨。3）同步&#x2F;负载不均（C 类）</p>
-</li>
-<li><p>尾部 tile 112×112 无法被 10 整除 → 0-9 号 core 各分 11×112，剩下 2×112 只能让 core0&#x2F;1 再跑一次 → 2 核拖 8 核；</p>
-</li>
-<li><p>barrier 等待时间从 3 μs 涨到 8 μs，10 核利用率掉 12 %。</p>
-</li>
+<li>单核 working set（ifmap tile + ofmap tile + weight slice）在 8 核时刚好 1.8 MB，留 0.2 MB 给 prefetch；</li>
+<li>换成 10 核，每核 OC 切片变薄，<strong>tile 数量 ↑ 25 %</strong>，总 working set 涨到 2.3 MB &gt; 2 MB；</li>
+<li>触发<strong>强制 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=evict&zhida_source=entity">evict</a>（L2&#x2F;SRAM 容量满了）</strong>，tile 来回踢到 DDR，带宽从 20 GB&#x2F;s 飙到 45 GB&#x2F;s，延迟暴涨。</li>
 </ul>
-<p>2.3 编译器生效<br>下面给出一个简单的编译器或算子库的一些功能。</p>
+<p>3）同步&#x2F;负载不均（C 类）</p>
+<ul>
+<li>尾部 tile 112×112 无法被 10 整除 → 0-9 号 core 各分 11×112，剩下 2×112 只能让 core0&#x2F;1 再跑一次 → <strong>2 核拖 8 核</strong>；</li>
+<li>barrier 等待时间从 3 μs 涨到 8 μs，10 核利用率掉 12 %。</li>
+</ul>
+<h3 id="2-3-编译器生效"><a href="#2-3-编译器生效" class="headerlink" title="2.3 编译器生效"></a>2.3 编译器生效</h3><p>下面给出一个简单的编译器或算子库的一些功能。</p>
 <p>这个是ai给出的答案，谨慎参考。</p>
-<p>编译阶段内置策略（编译器自动做）触发条件&#x2F;阈值若策略失效如何人工 override1. 图切分 (Graph Partition)按“L2 容量模型”把整网切成 ≤ 1.8 MB 的子图；优先沿 N&#x2F;C 切，保持 tile 数为 core 整数倍working_set   1.8 MB 或 tile%core ≠0手写 &#x2F;&#x2F;% pragma split_c 64 强制指定切片2. 并行映射 (Mapping)先算 arithmetic intensity，  120 选“带宽保守映射”(少用 2 core)；  120 选“饱和映射”(用满 core)AI_est   120 FLOP&#x2F;Byteexport OMP_NUM_CORES&#x3D;8 限核3. Loop Tiling自动搜索 tile 宽使 bank_conflicts&#x3D;0 且 64 B align；1×1 conv 跳过 im2colbank_conflict_cycles   5 % total#pragma tile_hw 16 164. DMA 调度 (Double-Buffer)把 K 轴再拆 k_tile，使 DMA 延迟隐藏在计算 pipeline 内；write-no-alloc 用于 ofmapDMA_overlap   80 %__builtin_npu_dma_store_noinv()5. 同步代码生成 (Sync Emission)尾部 tile 不均时自动生成“wave-调度”+ 寄存器门铃；tail_idle   10 %手动写 core_done[me]&#x3D;1; while(!all_done);6. 指令排布 (Schedule)感觉这些还是有部分能力下降到算子库：</p>
-<p>优化环节编译器方案（上表）算子库方案（kernel-lib 手写）库暴露给用户的「入口」库内常用实现技巧如果库没实现，谁来补1. 图切分 &#x2F; 大模型拆 L2自动沿 N&#x2F;C 切，保证 working set   1.8 MB库只拿到「已经切好的小 tile」库接口只接受 M&#x2F;N&#x2F;K 和 A&#x2F;B&#x2F;C ptr库内部用 __builtin_npu_dma_async 双缓冲上层框架（PyTorch&#x2F;ONNXRuntime）写 graph pass2. 多核映射根据 AI 阈值决定 8&#x2F;10 core库内手写 core_id &#x3D; tid    4 自己分 tilekernel_launch   10, 1   (…)wave_id &#x3D; me   5 ? 0 : 1 两级波用户 launch 几核就是几核，库不负责3. Loop Tiling自动搜 bank 0-conflict 尺寸库代码里 constexpr TILE_W&#x3D;14 写死header 里给出 constexpr 可调奇数宽 + __builtin_npu_ldmatrix 对齐只能改源码重新编库4. DMA double-buffer自动生成 dma_wait &#x2F; compute 交错手写 ping-pong buffer + __builtin_dma无 API，完全封装在 .c 里4-stage pipeline，宏展开框架看不到，需库维护者改5. 同步自动生成 barrier or doorbell手写 REG_CORE_DONE[me]&#x3D;1; while(!all);无，库内静态编码寄存器门铃 60 ns用户无法换，除非提 PR6. 指令排布 &#x2F; seed 搜索编译器 ILP 搜 0-7 选最快手写汇编 mma_async 顺序，人工重排无，纯汇编 .S手工 4-cycle shift 隐藏 latency库作者重排或加 nop7. 温度-降频回退编译器估 T 85℃ 自动降核无——库跑在硬件当前频率无接口库只测 cycle counter上层调度器限核或风扇策略</p>
-<p>总结<br>编译器把优化做成“自动挡”，算子库把优化做成“手动挡”——图切分、多核映射、同步、降频回退全由框架&#x2F;用户先手动打好，库只负责“单核内算得快”；调优路径从“改 pragma”变成“改源码 + 重编库 + 重发包”，迭代周期从天变成周。</p>
+<table>
+<thead>
+<tr>
+<th>编译阶段</th>
+<th>内置策略（编译器自动做）</th>
+<th>触发条件&#x2F;阈值</th>
+<th>若策略失效如何人工 override</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1. 图切分 (<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=Graph+Partition&zhida_source=entity">Graph Partition</a>)</td>
+<td>按“L2 容量模型”把整网切成 ≤ 1.8 MB 的子图；优先沿 N&#x2F;C 切，保持 tile 数为 core 整数倍</td>
+<td>working_set &gt; 1.8 MB 或 tile%core ≠0</td>
+<td>手写 &#x2F;&#x2F;% pragma split_c 64 强制指定切片</td>
+</tr>
+<tr>
+<td>2. 并行映射 (<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=Mapping&zhida_source=entity">Mapping</a>)</td>
+<td>先算 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=arithmetic+intensity&zhida_source=entity">arithmetic intensity</a>，&lt; 120 选“带宽保守映射”(少用 2 core)；&gt; 120 选“饱和映射”(用满 core)</td>
+<td>AI_est &lt; 120 FLOP&#x2F;Byte</td>
+<td>export OMP_NUM_CORES&#x3D;8 限核</td>
+</tr>
+<tr>
+<td>3. <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268975589&content_type=Article&match_order=1&q=Loop+Tiling&zhida_source=entity">Loop Tiling</a></td>
+<td>自动搜索 tile 宽使 bank_conflicts&#x3D;0 且 64 B align；1×1 conv 跳过 im2col</td>
+<td>bank_conflict_cycles &gt; 5 % total</td>
+<td>#pragma tile_hw 16 16</td>
+</tr>
+<tr>
+<td>4. DMA 调度 (Double-Buffer)</td>
+<td>把 K 轴再拆 k_tile，使 DMA 延迟隐藏在计算 pipeline 内；write-no-alloc 用于 ofmap</td>
+<td>DMA_overlap &lt; 80 %</td>
+<td>__builtin_npu_dma_store_noinv()</td>
+</tr>
+<tr>
+<td>5. 同步代码生成 (Sync Emission)</td>
+<td>尾部 tile 不均时自动生成“wave-调度”+ 寄存器门铃；</td>
+<td>tail_idle &gt; 10 %</td>
+<td>手动写 core_done[me]&#x3D;1; while(!all_done);</td>
+</tr>
+<tr>
+<td>6. 指令排布 (Schedule)</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody></table>
+<p>感觉这些还是有部分能力下降到算子库：</p>
+<table>
+<thead>
+<tr>
+<th>优化环节</th>
+<th>编译器方案（上表）</th>
+<th>算子库方案（kernel-lib 手写）</th>
+<th>库暴露给用户的「入口」</th>
+<th>库内常用实现技巧</th>
+<th>如果库没实现，谁来补</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1. 图切分 &#x2F; 大模型拆 L2</td>
+<td>自动沿 N&#x2F;C 切，保证 working set &lt; 1.8 MB</td>
+<td>库只拿到「已经切好的小 tile」</td>
+<td>库接口只接受 M&#x2F;N&#x2F;K 和 A&#x2F;B&#x2F;C ptr</td>
+<td>库内部用 __builtin_npu_dma_async 双缓冲</td>
+<td>上层框架（PyTorch&#x2F;ONNXRuntime）写 graph pass</td>
+</tr>
+<tr>
+<td>2. 多核映射</td>
+<td>根据 AI 阈值决定 8&#x2F;10 core</td>
+<td>库内手写 core_id &#x3D; tid &gt;&gt; 4 自己分 tile</td>
+<td>kernel_launch&lt;&lt;&lt;10, 1&gt;&gt;&gt;(…)</td>
+<td>wave_id &#x3D; me &lt; 5 ? 0 : 1 两级波</td>
+<td>用户 launch 几核就是几核，库不负责</td>
+</tr>
+<tr>
+<td>3. Loop Tiling</td>
+<td>自动搜 bank 0-conflict 尺寸</td>
+<td>库代码里 constexpr TILE_W&#x3D;14 写死</td>
+<td>header 里给出 constexpr 可调</td>
+<td>奇数宽 + __builtin_npu_ldmatrix 对齐</td>
+<td>只能改源码重新编库</td>
+</tr>
+<tr>
+<td>4. DMA double-buffer</td>
+<td>自动生成 dma_wait &#x2F; compute 交错</td>
+<td>手写 ping-pong buffer + __builtin_dma</td>
+<td>无 API，完全封装在 .c 里</td>
+<td>4-stage pipeline，宏展开</td>
+<td>框架看不到，需库维护者改</td>
+</tr>
+<tr>
+<td>5. 同步</td>
+<td>自动生成 barrier or doorbell</td>
+<td>手写 REG_CORE_DONE[me]&#x3D;1; while(!all);</td>
+<td>无，库内静态编码</td>
+<td>寄存器门铃 60 ns</td>
+<td>用户无法换，除非提 PR</td>
+</tr>
+<tr>
+<td>6. 指令排布 &#x2F; seed 搜索</td>
+<td>编译器 ILP 搜 0-7 选最快</td>
+<td>手写汇编 mma_async 顺序，人工重排</td>
+<td>无，纯汇编 .S</td>
+<td>手工 4-cycle shift 隐藏 latency</td>
+<td>库作者重排或加 nop</td>
+</tr>
+<tr>
+<td>7. 温度-降频回退</td>
+<td>编译器估 T&gt;85℃ 自动降核</td>
+<td>无——库跑在硬件当前频率</td>
+<td>无接口</td>
+<td>库只测 cycle counter</td>
+<td>上层调度器限核或风扇策略</td>
+</tr>
+</tbody></table>
+<p>总结<br><strong>编译器把优化做成“自动挡”，算子库把优化做成“手动挡”</strong>——图切分、多核映射、同步、降频回退全由框架&#x2F;用户先手动打好，库只负责“单核内算得快”；调优路径从“改 pragma”变成“改源码 + 重编库 + 重发包”，迭代周期从天变成周。</p>
 <p>这么看，编译器还是必须的，就和前几天说的triton类似，总得有地方总体规划并tiling。</p>
-<p>编辑于 2026-01-19 17:46・浙江<br>MLSys2025</p>
-<p>Triton</p>
-<p>NPU</p>
-<p>​赞同 21​​3 条评论​56 ​喜欢​分享</p>
-<p>​申请转载​​</p>
-<p>未登录用户</p>
-<p>3 条评论</p>
-<p>默认<br>最新</p>
-<p>小小王</p>
-<p>是哪个厂家的npu呢，不同厂家npu的架构差异大不呢</p>
-<p>01-14 · 四川</p>
-<p>​回复​喜欢</p>
-<p>hally chey</p>
-<p>赞一个。不过博主，开头的GPU 和NPU 都笔误写成了 gup 和 nup </p>
-<p>01-14 · 上海</p>
-<p>​回复​喜欢</p>
-<p>王多鱼-加油</p>
-<p>作者</p>
-<p>感谢，太细心了。昨晚硬爬起来写的。昨晚还漏了一个mlir的toy7的分析，聚焦pass manager的如何管理pass然后降级op的，最后放过了自己<br>01-14 · 浙江</p>
-<p>​回复​喜欢</p>
-<p>关于作者</p>
-<p>王多鱼-加油<br>LLM believer .All in AI.</p>
-<p>回答<br>452<br>文章<br>200<br>关注者<br>2,614</p>
-<p>​关注他​发私信</p>
-<p>大家都在搜<br>换一换</p>
-<p>日本正式允许出口杀伤性武器504 万热<br>拼多多被罚 15.2 亿且暴力阻碍监管418 万热<br>19岁女孩挪用1700万当榜一大姐330 万热<br>为什么流行反向追剧330 万<br>女子产后被男友起诉退彩礼分娩费329 万热<br>伊朗最新局势314 万热<br>库克不再担任苹果 CEO299 万<br>卡尔南开大学二轮调剂被刷256 万<br>中将军衔很厉害吗247 万<br>「16 万年一遇」的彗星来了237 万</p>
-<p>推荐阅读</p>
-<p>从100到0使用cuTile实现模型本地推理 - MLP(2) Matmul-SiLU-Mul 算子融合<br>上一篇我们尝试使用cuTile替换Qwen2的MLP部分，结果反而负优化了8%……这篇文章我们尝试优化cuTile 的MLP相关kernel。 首先来看MLP的第一层：它有两个并行的matmul，形状是 M, N, K &#x3D; seq_l…</p>
-<p>Menooker</p>
-<p>GPU开发：万字长文展示WMMA优化hgemm算子策略<br>一、背景wmma算子全称warp-level matrix multiply accelerate，顾名思义，wmma实现的是warp级别的矩阵乘法计算。在wmma算子内部，调用的是gpu的tensor core实现矩阵乘法。不同于cuda core对…</p>
-<p>花月</p>
-<p>deepseek MLA算子实现原理及VLLM代码解析</p>
-<ol>
-<li>Deepseek 原生实现： 1.1 Q计算公式如下： （1）W^DQ和W^UQ看似是两个权重矩阵，事实上中间还有一个RMSnorm由（Liner+RMSnorm+Liner）组成，具体实现代码如下： init： forward： （2）…</li>
-</ol>
-<p>默默的保护神</p>
-<p>基于Ascend C的Matmul算子性能优化最佳实践<br>昇腾CANN</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/1994528041406334011">https://zhuanlan.zhihu.com/p/1994528041406334011</a></li>
 </ul>
@@ -390,7 +537,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

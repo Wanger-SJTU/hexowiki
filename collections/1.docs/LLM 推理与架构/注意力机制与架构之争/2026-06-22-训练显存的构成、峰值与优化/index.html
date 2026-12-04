@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -270,7 +270,7 @@
 </blockquote>
 <p>训练显存的构成、峰值与优化<br>廖一桥</p>
 <p>​关注他<br>AshinZ、刘延 等 456 人赞同了该文章</p>
-<p>可灵AI infra训练团队正在招聘，欢迎投递简历<a href="mailto:&#x6c;&#105;&#97;&#111;&#121;&#x69;&#x71;&#x69;&#x61;&#111;&#64;&#107;&#117;&#x61;&#x69;&#x73;&#x68;&#111;&#117;&#x2e;&#99;&#x6f;&#109;">liaoyiqiao@kuaishou.com</a>。 一张 H100 有 80 GB 显存，allocated（实际分给 tensor 的字节数）只用了一半，训练却 OOM 了。这个「一半」通常不是峰值瞬间的数值，而是采样没采到峰值点，或者峰值把 reserved 抬高之后留下来的常态值。<br> 问题几乎总出在同一件事上：某一瞬间，好几类显存恰好同时占用同一张卡。难点不在某一类占得多，而在它们各自的峰值不在同一个时刻：哪两类在哪一瞬重叠，决定那一瞬的字节数上限。<br> weights、gradients、optimizer states 这一项从 step 0 分配出来就没有释放窗口，单卡占用 68.5 GB，约占 80 GB 的 85%，留给所有动态显存周转的空间只剩 11.5 GB。后面所有手段都是同一类取舍——把快要超出容量的 HBM 字节移到当前还有富余的另一种资源上：用时间换（重算）、用通信换（分片到多卡）、用数值精度换（降位宽）、用 PCIe 搬运换（offload），或者直接用 fused kernel 让中间量不在 HBM 上保存。每一种都有不划算的临界点——换来的空间耗尽，或换出去的资源反而成为关键路径瓶颈。训练显存按生命周期分四类，就能看清谁在哪段窗口里驻留、该用哪种资源把它移走。<br> reserved 是 allocator 从显卡驱动一次性申请到的显存总量：驱动一次分配一大块连续显存，叫一个 segment。allocated 是 allocator 再把 segment 切成小块（block）、真正分给存活 tensor 占用的那部分。两者永远满足 reserved ≥ allocated，差出来的那块是 allocator 持有的、暂时既不还驱动也没分出去的空闲显存，即「碎片」。</p>
+<p>可灵AI infra训练团队正在招聘，欢迎投递简历<a href="mailto:&#108;&#x69;&#x61;&#111;&#121;&#x69;&#x71;&#105;&#97;&#111;&#64;&#107;&#x75;&#x61;&#x69;&#x73;&#x68;&#111;&#117;&#46;&#x63;&#111;&#x6d;">liaoyiqiao@kuaishou.com</a>。 一张 H100 有 80 GB 显存，allocated（实际分给 tensor 的字节数）只用了一半，训练却 OOM 了。这个「一半」通常不是峰值瞬间的数值，而是采样没采到峰值点，或者峰值把 reserved 抬高之后留下来的常态值。<br> 问题几乎总出在同一件事上：某一瞬间，好几类显存恰好同时占用同一张卡。难点不在某一类占得多，而在它们各自的峰值不在同一个时刻：哪两类在哪一瞬重叠，决定那一瞬的字节数上限。<br> weights、gradients、optimizer states 这一项从 step 0 分配出来就没有释放窗口，单卡占用 68.5 GB，约占 80 GB 的 85%，留给所有动态显存周转的空间只剩 11.5 GB。后面所有手段都是同一类取舍——把快要超出容量的 HBM 字节移到当前还有富余的另一种资源上：用时间换（重算）、用通信换（分片到多卡）、用数值精度换（降位宽）、用 PCIe 搬运换（offload），或者直接用 fused kernel 让中间量不在 HBM 上保存。每一种都有不划算的临界点——换来的空间耗尽，或换出去的资源反而成为关键路径瓶颈。训练显存按生命周期分四类，就能看清谁在哪段窗口里驻留、该用哪种资源把它移走。<br> reserved 是 allocator 从显卡驱动一次性申请到的显存总量：驱动一次分配一大块连续显存，叫一个 segment。allocated 是 allocator 再把 segment 切成小块（block）、真正分给存活 tensor 占用的那部分。两者永远满足 reserved ≥ allocated，差出来的那块是 allocator 持有的、暂时既不还驱动也没分出去的空闲显存，即「碎片」。</p>
 <p>训练显存的四类开销 训练显存的主要增量来自反向传播。推理时一张卡的 HBM 上基本只有 weights，加一份随生成长度增长的 KV cache；训练多出的十几倍几乎都来自反向传播——chain rule 要求前向中间结果和梯度副本一直驻留到反向用完，于是激活缓存、梯度、optimizer state、重算中间值才同时占用卡上的 HBM。下面四类是同一个反向需求在不同生命周期上的分布；去掉反向（即推理）它们全部消失。按「哪一项占得多」去划分，加起来是总占用，却看不出 OOM 卡在哪一环。改按生命周期划分，关注每一类显存什么时候分配、什么时候释放、有没有可能跨 step 还被保留。</p>
 <p>四类按占用从高到低排列：当前最高的那类降下来后，下一类就成为主导项。</p>
 <p>恒定占用：weights &#x2F; gradients &#x2F; optimizer states生命周期跨 step 不变：从初始化那一刻分配出来，持续保留到训练结束。每一步前向 &#x2F; 反向 &#x2F; optimizer 都要读它们，没有任何释放窗口。</p>
@@ -452,13 +452,6 @@
 <p>4.2:Activation Checkpointing 的四档粒度</p>
 <p>4.3:Tensor-level AC 的三个工程问题：joint graph、最小子图、storage reuse</p>
 <p>4.4:PyTorch 训练显存管理：从 Caching Allocator 到 Stream 同步</p>
-<p>发布于 2026-06-22 01:26・北京<br>AI infra</p>
-<p>大模型训练框架</p>
-<p>Abaqus结构仿真双证班，保姆式小班教学，从0到1快速学会做仿真！<br>2024结构仿真双证研修班招生简章为推动中国智造强国战略，仿真秀以“为行业选才育才”为宗旨，2022年正式成立仿真高研院开展仿真工程师职业培训。 截止目前 已经有超1500学员报名学习，学员…2024结构仿真双证研修班招生简章为推动中国智造强国战略，仿真秀以“为行业选才育才”为宗旨，2022年正式成立仿真高研院开展仿真工程师职业培训。 截止目前 已经有超1500学员报名学习，学…</p>
-<p>仿真秀App</p>
-<p>100+热议</p>
-<p>​已赞同 456​​10 条评论​771 ​12 ​分享</p>
-<p>​申请转载​​</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2052200237373118275">https://zhuanlan.zhihu.com/p/2052200237373118275</a></li>
 </ul>
@@ -505,7 +498,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

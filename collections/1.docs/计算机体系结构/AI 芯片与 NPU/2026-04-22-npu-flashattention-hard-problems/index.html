@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +257,42 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#一、能跑，但不代表能跑好">一、能跑，但不代表能跑好</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#二、FA-的瓶颈不在矩阵乘本身">二、FA 的瓶颈不在矩阵乘本身</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#三、难点一：硬件配比固定，FA-的计算比例却随输入而变">三、难点一：硬件配比固定，FA 的计算比例却随输入而变</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#四、难点二：搬运和同步才是隐形瓶颈">四、难点二：搬运和同步才是隐形瓶颈</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#五、难点三：Softmax-链条的结构性气泡">五、难点三：Softmax 链条的结构性气泡</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#六、从-FA3-FA4-看-GPU-是怎么应对的">六、从 FA3&#x2F;FA4 看 GPU 是怎么应对的</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#七、NPU-的出路：用-SRAM-换融合粒度-MEGA">七、NPU 的出路：用 SRAM 换融合粒度(MEGA)</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#八、总结">八、总结</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#参考">参考</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,45 +306,92 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: NPU、FlashAttention、HW&#x2F;SW 协同、加速器、ASIC ｜ 主题：计算机体系结构&#x2F;AI 芯片与 NPU ｜ 摘要：FA 加速器一线从业者答问——NPU 支持高性能 FlashAttention 的真实难点（tiling&#x2F;调度&#x2F;片上带宽），软硬件协同设计典范的视角拆解。 ｜ 联系：与 AI 芯片目录的 Tiling 切分原理、AI 处理器设计 matmul tiling、NPU 多核 tiling 构成「FA 难题-切分-设计-实践」NPU 算子四线；与 FA1-4 代际总纲（GPU 侧对照）互为镜像。</p>
 </blockquote>
-<p>THU Markov<br>​<br>清华大学 电子科学与技术博士</p>
-<p>​ 关注</p>
-<p>在FlashAttn加速器上硬磕了一年，和组里合作了一个HW&#x2F;SW co-designed的FA加速架构。本以为颇有心得，但许多回答依旧是看不懂的状态 </p>
-<p>转念一想也正常，FA本是软硬件协同设计的典范，LLM系统到GPU&#x2F;NPU架构均有涉及，不同stage看到的风景自然不同。我本身又是ASIC design的背景，必然有很多局限性。所以钻研透Flash attention并非易事，还需继续学习、开拓视野。</p>
-<p>Problem Statement<br>flash attention 作为一个性能优化技术，功能上和标准attention并无二致。只谈功能，我想绝大多数NPU能支持flash attention，并拿到memory I&#x2F;O部分的收益。因此不妨将问题重新定义为：NPU上实现高性能flash attention都遇到了有哪些难点？这样更多同行们也能交流起来</p>
-<p>Background<br>FlashAttn2 Algorithm如下。由于中间结果P变量的size是N²量级，通常需要卸载到DRAM，并重复搬运，其memory bandwidth和latency 会成为系统瓶颈。Flash Attention的idea是将QKV进行细粒度切分，从而让中间结果可以全部装在SRAM上：</p>
+<p>利益相关：给某 NPU 开发过一套 DSL，并基于这套 DSL 实现了 FlashAttention 算子，功能跑通了，性能也做到了一个还不错的水平。</p>
+<p>说明：本文的 Tensor Core 泛指 GPU&#x2F;NPU 上的矩阵计算单元，不特指 NVIDIA 的实现。NPU主要指 DSA 或 VLIW 架构 的AI 加速器；Google TPU 严格说也是 NPU，但其软件栈和 LLM workload 已经长期 co-evolve，文中部分论点对 TPU 不完全适用。</p>
+<p><strong>5.11 更</strong>：既然大家对昇腾 910 系列感兴趣，就补充一点背景。昇腾 910（2019 年发布）时代，Cube 和 Vector 仍在同一个 AI Core 内紧密耦合，共享核心内更直接的片上缓冲&#x2F;数据通路，Cube&#x2F;Vector 之间协同相对直接。到 910B（约 2023 年前后进入市场）这一代，架构变成更明显的 AIC&#x2F;AIV 分离：一个逻辑计算单元内由 1 个 Cube（AIC）和 2 个 Vector（AIV）组成。这个变化缓解了 Vector 算力跟不上 Cube 的问题，但也削弱了原来 Cube&#x2F;Vector 之间低延迟协同的本地路径。中间数据通常要经由 GM 地址空间，并依赖 L2 cache 承接复用。不过，L2 复用效果取决于具体访问模式和 cache 命中率，通常要等算子实现完成后，再<strong>通过 trace&#x2F;profiling 工具确认</strong>。2026Q1 上市的 950PR 增加了 SSBuffer，用于 AIC 和 AIV 的核间通信，详细见 <a href="https://link.zhihu.com/?target=https://gitcode.com/cann/community/blob/master/events/meetup/slides/sig-ascendc/20260302-20260306/%25E5%259F%25BA%25E4%25BA%258E%25E4%25B8%258B%25E4%25B8%2580%25E4%25BB%25A3Ascend%25E5%25B9%25B3%25E5%258F%25B0%25E7%259A%2584Ascend%2520C%25E7%25AE%2597%25E5%25AD%2590%25E7%25BC%2596%25E7%25A8%258B%25E6%25A6%2582%25E8%25BF%25B0.pdf">基于下一代Ascend平台的Ascend C算子编程概述.pdf</a>。这种固定的 1 AIC : 2 AIV 物理配比，在面对 FA 内部 BMM 与 softmax&#x2F;rescale 之间动态波动的算力需求时，缺乏底层硬件级的动态调度与资源倾斜能力。算子工程师只能通过复杂的静态流水线排布去适配不同 shape，一旦 seq_len、head_dim、tile size 偏离调优甜点，就容易产生大量气泡。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/AI%20%E8%8A%AF%E7%89%87%E4%B8%8E%20NPU/2026-04-22-npu-flashattention-hard-problems/asset/56893cab76.jpg" alt="图片"></p>
+<h2 id="一、能跑，但不代表能跑好"><a href="#一、能跑，但不代表能跑好" class="headerlink" title="一、能跑，但不代表能跑好"></a>一、能跑，但不代表能跑好</h2><p>如果问题是“NPU 能不能支持 FlashAttention”，答案是可以。</p>
+<p>FA 的基本流程是 SRAM 分块、online softmax、recompute。把 QK、softmax、PV 融合到一个算子里，避免把 O(<span class="math-tex" data-display="0" data-tex="n^2"></span>) 的 attention score 写回 HBM，这条路在 NPU 上也走得通，也能拿到 memory I&#x2F;O 收益。</p>
+<p>FA 的数学基础是 Online Softmax 的分块递推 + lazy rescale 的 (m, l, O) 三元组状态更新；FA 在系统层面的贡献是把它做成 IO-aware 的 fused kernel。这条线索的来源大致是三步：Online Softmax 给出数值稳定的递推骨架（Milakov &amp; Gimelshein, NVIDIA, 2018），Rabe &amp; Staats 把它推广到带状态的 self-attention 并在 TPU&#x2F;JAX 上验证（Google, 2021），FA 把它落到 IO-aware 的 fused kernel（Tri Dao, 2022）。时间复杂度仍是 O(<span class="math-tex" data-display="0" data-tex="n^2"></span>)，但显著降低了 attention 的片外内存访问流量。</p>
+<p>但 FlashAttention 本质上不是一个功能算子，而是一个性能优化技术。所以真正的问题不是能不能跑，而是：</p>
+<p><strong>为什么 NPU 上 FlashAttention 的 MFU 做不上去？</strong></p>
+<h2 id="二、FA-的瓶颈不在矩阵乘本身"><a href="#二、FA-的瓶颈不在矩阵乘本身" class="headerlink" title="二、FA 的瓶颈不在矩阵乘本身"></a>二、FA 的瓶颈不在矩阵乘本身</h2><p>FA 看起来像两次矩阵乘：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">QK^T -&gt; softmax -&gt; PV</span><br></pre></td></tr></table></figure>
+
+<p>但在高性能实现里，关键复杂性来自中间这段：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">BMM1 -&gt; reduce_max -&gt; exp -&gt; rowsum -&gt; rescale(O_prev) -&gt; BMM2(累加到 O)</span><br></pre></td></tr></table></figure>
+
+<p>BMM1&#x2F;BMM2 主要由 Tensor Core 执行，softmax&#x2F;rescale 主要落在 Vector&#x2F;Scalar 单元上，中间还包含 GM 到 SRAM 的搬运、layout 转换、tile 间状态更新、barrier 同步。</p>
+<p>所以 FA 的瓶颈通常不是“矩阵乘实现不够高效”，而是 <strong>Tensor Core、Vector、Scalar、DMA&#x2F;MTE 这些单元之间的比例和流水线能不能匹配</strong>。矩阵单元算得再快，只要 softmax、rescale 或搬运的吞吐跟不上，Tensor Core 就会进入等待状态。</p>
+<p>所以 FA 真正的困境是：<strong>矩阵乘本身算得够快，但 Tensor Core 就是打不满</strong>。softmax、rescale、DMA、同步等操作不贡献 FLOPs 却占据主路径，Tensor Core 大量时间在等待——不是算得慢，是根本没机会算，MFU 自然上不去。</p>
+<h2 id="三、难点一：硬件配比固定，FA-的计算比例却随输入而变"><a href="#三、难点一：硬件配比固定，FA-的计算比例却随输入而变" class="headerlink" title="三、难点一：硬件配比固定，FA 的计算比例却随输入而变"></a>三、难点一：硬件配比固定，FA 的计算比例却随输入而变</h2><p>FA 的矩阵计算、向量计算、搬运开销比例不是常数，会随 head_dim、tile size、精度格式变化。</p>
+<p>seq_len &#x2F; tile size 一变，tile 总数和流水线深度就变了，但 BMM 和 softmax&#x2F;rescale 的单 tile 时间比例取决于 head_dim 和 tile size。硬件里的 Tensor Core &#x2F; Vector &#x2F; Scalar &#x2F; DMA 配比却基本是固定的，不同配置下总会有某个单元成为瓶颈。</p>
+<p>这里还要区分计算量占比和端到端延时占比。短 seq 下常常不是计算量主导，而是搬运、启动、同步、带宽占主导；这时即使向量运算在 FLOPs 里的相对占比变大，也不等价于端到端延时占比变大。</p>
 <ul>
-<li>Q在SeqLen维度被切分为Tr个block，KV切分为Tc个block</li>
-<li>每个tile计算一组QKV block</li>
-<li>Tile内使用local max计算，x&#x2F;s&#x2F;p的size只有block_size²</li>
-<li>最后通过global max rescaling调整到正确的结果。for h in range(0, nheads):<br>  for i in range(0, Tr):<br>  m_g &#x3D; -inf<br>  o_g &#x3D; 0<br>  l_g &#x3D; 0<br>  for j in range(0, Tc):<br>      q &#x3D; Q[i][h]<br>      k &#x3D; K[j][h&#x2F;&#x2F;group_size]<br>      v &#x3D; V[j][h&#x2F;&#x2F;group_size]<br>      mask &#x3D; Mask[i][j]<br>      # local max attention<br>      1. x &#x3D; matmul(q, k)<br>      2. s &#x3D; x&#x2F;scale + mask<br>      3. m &#x3D; rowmax(s, m_g)<br>      4. p &#x3D; exp(s-m)<br>      5. l &#x3D; rowsum(p)<br>      6. o &#x3D; matmul(p.T, v.T)<br>      # output rescaling<br>      7. sf &#x3D; exp(m_g-m)<br>      8. o_g &#x3D; o_g * sf + o<br>      9. l_g &#x3D; l_g * sf + l<br>      10. m_g &#x3D; m<br>  11. O[i][h] &#x3D; o_g &#x2F; l_g</li>
+<li>Tensor Core 很快算完，等待 Vector 做 reduce、exp、rowsum、rescale；</li>
+<li>Vector 侧压力不大，但搬运、转置、同步让 Tensor Core 进入等待状态。</li>
 </ul>
-<p>算法的前两重循环不存在data dependency, 可以完全并行。因此FA实现的核心是最内层循环，刨去数据initialize和prefetch, 计算部分只需要11个算子即可实现。不考虑任何优化，顺序执行11条宏指令就能拿到flash attention 在Memory I&#x2F;O上的收益。</p>
-<p>很显然，事情没有那么简单。It is perf problem, stupid. </p>
-<p>Optimization Target<br>Perf 才是Flash attention的出发点，而Memory I&#x2F;O 并不是性能优化的全部。举例来说，ILP很容易拿到2&#x2F;3，4&#x2F;5算子的吞吐量翻倍；混合精度量化能拿到更高的Matrix 性能，1，6算子的性能在(int8,fp4)下也能轻松翻倍。如此优化方法不一一枚举了。</p>
-<p>那性能优化的目标该怎么选呢？第一想到的肯定是token&#x2F;s这类end-to-end性能指标。但GPU&#x2F;NPU的规格差异会影响绝对性能，需要找到一个统一且公平的指标来衡量优化效果。</p>
-<p>算力利用率（utilization）是最重要的指标之一，本问题可以进一步简化为MAC util的优化问题，因为matmul计算量占LLM计算的主要部分，NPU中绝大多数的area&#x2F;power consumption都出自MAC array&#x2F;cube。高利用率是实现高性能、高能效的基础，当然Flash Attn还做了相当多高阶优化，之后再展开。</p>
-<p>点出Util之后的思路就海阔天空了。high-level来看，NPU可以视为matrix&#x2F;vector&#x2F;scalar计算的流水线。Flash Attention 在硬件差异主要在提现在利用率。优化的极限是实现100%的utilization，这意味着matrix&#x2F;vector&#x2F;scalar 计算吞吐量的平衡。凡是能接近100%利用率的实现都是好的实现。如果vector 算子算得比matrix算子慢，就需要去解决vector processor的瓶颈反之亦然，类似与水多了加面，面多加水的关系。</p>
-<p>想必npu同行都了解MAC util的意义，因此并未在回答中强调。对于大多数知乎读者而言，在该问题中明确点出该指标是有帮助的。自此本文将原问题转化为flash attn的性能优化问题，又进一步抽象成mac utilization指标的优化。下一步将break down到一些常见的问题和解决思路。</p>
-<p>Challenge   Solution<br>NPU是否很难加速flash attention？这个问题这不能一概而论。笼统来说NPU一般采用VLIW架构，编程灵活性和易用性是一个老大难的问题，在映射Flash attn过程中难免损失一些性能。但另一方面，NPU单位算力下一般设计了更高的UB容量和带宽，这对实现高利用率是有优势的。</p>
-<p>如果能从头设计，我相信问题可以很好规避和trade-off的。但要在已有NPU架构基础上小修小补，架构设计中还是要用上不少”曲折”的优化方法。就在这个话题下就聊一聊我遇到的问题吧：</p>
-<p>Challenge1: Local Softmax流水线编排<br>不妨假设NPU是一个拥有Matrix&#x2F;Vector&#x2F;Scalar unit且完美编译器的 processor。将local softmax 对应的指令顺序编排如下图所示（贴心得加上了FP8 量化的计算）。假设每一个算子只需要一条宏指令：BMM1和BMM2发射到Matrix Unit, 中间的5条指令发射到Vector Unit。合理的设计应做到每一条Matrix和Vector指令吞吐一致，这样不会浪费任何硬件资源。</p>
-<p>如果所有指令顺序编排和执行，那么指令time-line如上。Matrix单元只在约2&#x2F;3时间active。为啥time-line上会有一个这么大的气泡呢，原因是data dependency！</p>
+<p>GPU 的 CUDA&#x2F;SIMT 模型在这里更灵活一些：可以通过不同 kernel config、thread block 映射、warp 分工、warp-level primitive，把不同 problem size 映射到不同并行形态上。NPU 往往更依赖编译期排好的流水，运行时可调整的自由度更小。</p>
+<p>这不是说 GPU 就天然适配 FA。GPU 做 FA 也很难，FA2&#x2F;FA3&#x2F;FA4 的演进本身就说明了这一点。但 NPU 如果只有固定的算子流水模板，遇到 FA 这种比例随输入变化的数据流，就更容易受限于某个固定单元。</p>
+<h2 id="四、难点二：搬运和同步才是隐形瓶颈"><a href="#四、难点二：搬运和同步才是隐形瓶颈" class="headerlink" title="四、难点二：搬运和同步才是隐形瓶颈"></a>四、难点二：搬运和同步才是隐形瓶颈</h2><p>FA 论文里最显眼的是 BMM + online softmax，但落到 NPU 算子实现，很多时间其实花在通信优化上：</p>
 <ul>
-<li>exp()必须要等reduce_max()走完整个块得到Mi，才能开始执行</li>
-<li>Pi_q需要走完整块才能转置输出，之后BMM2才能开始计算；考虑I&#x2F;O和同步的latency（虚线间的时间），Util损失进一步加大。那怎么解呢？细心的朋友注意到我标粗了顺序执行。很显然乱序执行是挤气泡最容易想到的思路。对于GQA&#x2F;MQA&#x2F;MLA来说，可以把同一个group后续head的计算都挤进中间的气泡，KV复用。对于MHA,还可以把后一个Q_block的BMM1计算挤进来，KV也是复用的。NPU有可能实现不了乱序执行，但编译器或者简单手工编排一下总可把所有气泡挤掉的。</li>
+<li>GM 到 SRAM &#x2F; UB 的搬运；</li>
+<li>SRAM 内 layout swizzle、transpose；</li>
+<li>softmax 前后的 broadcast &#x2F; reduce；</li>
+<li><code>m/l/o</code> 中间状态的更新和写回；</li>
+<li>BMM1、softmax、BMM2 之间的同步。</li>
 </ul>
-<p>乱序执行看起来很好，但一个NPU 执行多个head&#x2F;blocks,就需要保存多份context (即Si,Mi, Pi这些中间变量）。这对cache不足的NPU并不友好，需要选择合适的执行顺序+tile size 保证cache能把中间变量兜住。另外一个思路就是把BMM1和BMM2分别发射到两个Matrix units上构成流水线，这样最省memory，但是需要承受BMM1- BMM2中间latency的惩罚。</p>
-<p>Challenge2: ILP   Synchronization</p>
-<p>假设我们重新编排指令，在Tile0的BMM1和BMM2之间挤入了其他tile的计算，指令执行time-line如上图所示。图中有大量Vector指令在并行执行的，对vector unit提出了很高要求，不仅要按照理想的编排乱序发射出指令，而且执行单元还要足够多保证性能。除此以外，Matrix unit和vector unit也在并行，两个处理单元需要做到高带宽数据传输和细粒度同步。</p>
-<p>ILP和同步方面是传统NPU不太重视的地方，毕竟发展自CNN时代，主要解决的是大颗粒度卷积计算的问题，向量算力的需求不大。</p>
-<p>上面只是实现难易分析，不代表GPU性能一定好于NPU。知乎上有早有hopper系列exp2性能不够的传闻，这对flash attention性能是有影响的。NPU架构众多，也未必都会存在这方面的问题。</p>
-<p>Challenge3: Rescaling mapping<br>前面两个challenge都着重在local sofmax, rescaling 相对有一些不同。</p>
-<p>首先rescaling是在标准attention基础上额外增加的向量计算，这改变了matrix-vector计算量的比例。对于vector算力不足的NPU来说，这无异于雪上加霜，vector计算变得更慢，从而降低MAC util。</p>
-<p>此外rescaling处理的data shape, 和local softmax的data shape也有差异。如果使用同构的vector unit，那么计算速度必然不均衡。而且两者的计算量差异还不是固定的，和block_size有关。对于NPU来说，设计异构的vector units分别处理softmax和rescaling是一招，但也无法在所有block size下实现均衡。这方面GPU会明显有优势，把softmax和rescaling mapping到不同并行规模上是比较自然且可实现的。</p>
-<p>Challenge 4: Low-bit Quantization<br>现代的GPU&#x2F;NPU都在往更低精度的方向上发展。Matrix 一般会采用更激进的量化格式来提升能效和面积效率，而目前算法和硬件已经在往vector FP16, matrix FP4的节点收敛。</p>
-<p>Flash Attn里实现FP4 matrix可能是一个比较大的挑战。在长文本应用中，Attention weight 分布相当不均匀，FP8会是一个相当risk的选择，要cover动态范围则需要FP16。</p>
-<p>当然硬件社区也在努力实现更好的量化格式。MXFP4&#x2F;NVFP4通过micro scaling 来抑制离群值对量化的影响，Hadamard变换拉平动态范围等等。相信未来会有一系列技术出来让FP4逐步可用，下一代NPU设计中需要重点关注到。但现有的NPU架构不说MXFP4, 连MXINT8 都未必支持，不得不退化到FP16的精度计算，导致绝对性能偏低。</p>
-<p>阅读全文​<br>​赞同 373​​15 条评论​662 ​19 ​分享</p>
+<p>这些操作不贡献 FLOPs，但会直接决定 Tensor Core 能否持续获得输入数据。</p>
+<p>许多 NPU 往往有比 GPU 单个 SM 更大的片上 SRAM&#x2F;UB，这是优势：可以做更大的 tile、更长的数据复用、更大粒度的融合。但这不自动等于高 util。只要搬运粒度太粗、layout 不贴合矩阵指令、同步点太重，最后仍然会变成：</p>
+<p><strong>数据理论上在片上，但无法以合适的 layout 和节奏送达 Tensor Core。</strong></p>
+<p>这种节奏失配在 NPU 上常以反压形式暴露：下游一级（Vector、BMM2 或 copy-out）慢一拍，中间 buffer 占满，上游 BMM1 &#x2F; copy-in 没有空 slot 发射，整条流水一起停。GPU 多少还能靠 warp 切换吸收一部分延迟，很多既有 NPU 的软件流水对单点 stall 更敏感，一个环节阻塞后更容易传导到整条流水。</p>
+<p>所以 NPU 上做 FA，真正难的经常不是把矩阵乘发出去，而是把 copy-in、BMM1、softmax、BMM2、copy-out 排成稳定流水。若流水编排不佳，Tensor Core 会因等待搬运、Vector 计算或同步而大量 stall，整体表现成 non-matmul bound——主路径被 DMA、Vector 单元和同步开销占据，而不是传统意义上 HBM 带宽受限的 memory bound。部分 NPU 的 DDR（HBM、GDDR、LPDDR）带宽本身偏弱，还会再叠一层 memory bound。</p>
+<h2 id="五、难点三：Softmax-链条的结构性气泡"><a href="#五、难点三：Softmax-链条的结构性气泡" class="headerlink" title="五、难点三：Softmax 链条的结构性气泡"></a>五、难点三：Softmax 链条的结构性气泡</h2><p>BMM1 和 BMM2 中间的 softmax 链条有真实数据依赖：</p>
+<ul>
+<li><code>exp</code> 要等 <code>reduce_max</code> 得到当前 tile 的 max；</li>
+<li><code>rowsum</code> 要等 <code>exp</code>；</li>
+<li><code>rescale</code> 要更新跨 tile 的 <code>m/l/o</code> 状态；</li>
+<li>BMM2 要等 softmax 权重准备好。</li>
+</ul>
+<p>如果顺序执行，Tensor Core 中间会有明显气泡。实际实现一般会把多个 tile、多个 head、多个 Q block 交错起来，在 Tile0 的 softmax 空档里穿插 Tile1 的 BMM1，用乱序 &#x2F; 软件流水（在多缓冲支撑下做 Tensor Core、Vector、DMA 的跨 tile 重叠）去填气泡。</p>
+<p>但这会带来两个代价：</p>
+<ol>
+<li>需要保存多份中间状态，挤占 SRAM&#x2F;UB；</li>
+<li>Tensor Core、Vector、DMA 之间需要低成本细粒度同步。</li>
+</ol>
+<h2 id="六、从-FA3-FA4-看-GPU-是怎么应对的"><a href="#六、从-FA3-FA4-看-GPU-是怎么应对的" class="headerlink" title="六、从 FA3&#x2F;FA4 看 GPU 是怎么应对的"></a>六、从 FA3&#x2F;FA4 看 GPU 是怎么应对的</h2><p>GPU 也不是在架构初始阶段就为 FlashAttention 准备好了所有原语。</p>
+<p>FA1 主要面向 Ampere（A100），靠 shared memory、warp-level shuffle&#x2F;reduce、barrier、MMA 这些已有的 SM 原语，把 tiling + online softmax 做到高效。FA2 则在并行策略和 work partitioning 上做了架构无关的算法优化（并行扩展到 seq_len 维度、减少非矩阵乘 FLOPs），在 Ampere 和 Hopper 上都广泛使用。但 FA2 在 H100 上的 util 约 35%，这正是 FA3 出现的直接动机。</p>
+<p>到了 FA3，Hopper 的 Tensor Core 更快，原来的流水线开始受限于搬运、同步、softmax&#x2F;rescale，于是 TMA、WGMMA、producer-consumer warp specialization 变成关键。</p>
+<p>到了 FA4，Blackwell 的 Tensor Core 吞吐继续上升，shared memory 带宽、exp、rescale 又暴露成新瓶颈，于是又引入 TMEM、2-CTA MMA、software exp、conditional rescaling。</p>
+<p>所以 GPU 的优势不只是“今天比 NPU 多几条指令”，而是它能跨几代硬件和 FA 这类核心 workload 持续 co-evolve：每一代 FA 把上一代硬件推到性能边界，下一代硬件再把暴露出来的短板补上。</p>
+<p>很多既有 NPU 的处境不同。一颗芯片 tape-out 的时候，Matrix &#x2F; Vector &#x2F; Scalar &#x2F; DMA 的配比、同步粒度、buffer 可见性、指令槽位基本已经定型。而且不少 NPU 是在 CNN 时代立项、在 LLM 爆发前流片的，AI 算法进展远快于硬件迭代周期。结果就是：芯片完成流片时，它真正要承载的主力算子形态可能已经发生变化。</p>
+<p>如果 tape-out 时没有为 FA 这种动态数据流预留足够细的异步同步机制、buffer 访问路径和编译器可控性，软件可优化的空间就很有限。不是不能做，而是 MFU 的上限从一开始就受硬件形态约束。</p>
+<h2 id="七、NPU-的出路：用-SRAM-换融合粒度-MEGA"><a href="#七、NPU-的出路：用-SRAM-换融合粒度-MEGA" class="headerlink" title="七、NPU 的出路：用 SRAM 换融合粒度(MEGA)"></a>七、NPU 的出路：用 SRAM 换融合粒度(MEGA)</h2><p>NPU 不一定要在所有地方复刻 GPU 的 tiny tile 路线。既然片上 SRAM&#x2F;UB 往往更大，就应该把它转化为数据复用和融合粒度上的优势：</p>
+<ul>
+<li>用更大的 tile 减少跨层级搬运；</li>
+<li>把 QK、mask、softmax、rescale、PV 尽量融合；</li>
+<li>把 dequant、layout transform、KV cache 访问也纳入同一条数据流；</li>
+<li>减少 kernel&#x2F;task 间同步和中间结果落地。</li>
+</ul>
+<p>也就是说，NPU 上的机会不只是“实现 FlashAttention”，而是做更大粒度的 attention fusion，MEGA的难度比GPU要小。</p>
+<p>但前提是硬件和编译器要能表达这种长流水：tile 级 DMA、tile 级矩阵指令、低成本 reduce&#x2F;broadcast、可控异步同步、可预测的片上 buffer 生命周期。否则 SRAM 再大，也只是把中间结果放进来了，不代表 Tensor Core 能维持高利用率。</p>
+<h2 id="八、总结"><a href="#八、总结" class="headerlink" title="八、总结"></a>八、总结</h2><p>NPU 支持 FlashAttention 不难，难的是高 MFU。</p>
+<p>核心矛盾有三层：</p>
+<ol>
+<li><strong>固定硬件比例 vs 动态 FA 数据流</strong>：seq_len 改变 attention 在端到端中的占比、tile 数和流水深度；head_dim、block size、精度格式则改变单 tile 内 BMM、softmax&#x2F;rescale、搬运之间的时间比例；</li>
+<li><strong>非矩阵部分占据主路径</strong>：softmax、rescale、layout、reduce、同步都不贡献 FLOPs，却都在主路径上。Tensor Core 被这些操作卡住打不满，MFU 自然上不去；</li>
+<li><strong>数据供给跟不上 Tensor Core</strong>：片上 SRAM 大是优势，但搬运粒度、layout、同步、编译器排布处理不佳，Tensor Core 仍会因数据供给不足而等待，整体表现成 non-matmul bound。部分 NPU 的 DDR（HBM、GDDR、LPDDR）带宽本身偏弱，还会再叠一层 memory bound。</li>
+</ol>
+<p>所以这件事不是“NPU 能不能做 FA”，而是“这颗芯片在 tape-out 时，硬件设计是否已经为 FA 这种变化的数据流预留了足够的适配空间”。</p>
+<p>如果硅片上没有预留足够细的异步同步、足够灵活的 tile 级数据通路，那软件在标量&#x2F;向量算子接口上可优化的空间非常有限。FA 这类算子的 MFU 上限，在流片那一刻就已经基本确定了。</p>
+<h2 id="参考"><a href="#参考" class="headerlink" title="参考"></a>参考</h2><ul>
+<li>Online normalizer calculation for softmax, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/1805.02867">Online normalizer calculation for softmax</a></li>
+<li>Self-attention Does Not Need O(n^2) Memory, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/2112.05682">Self-attention Does Not Need <span class="math-tex" data-display="0" data-tex="O(n^2)"></span> Memory</a></li>
+<li>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/2205.14135">https://arxiv.org/abs/2205.14135</a></li>
+<li>FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/2307.08691">https://arxiv.org/abs/2307.08691</a></li>
+<li>FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/2407.08608">FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</a></li>
+<li>FlashAttention-4: Algorithm and Kernel Pipelining Co-Design for Asymmetric Hardware Scaling, <a href="https://link.zhihu.com/?target=https://arxiv.org/abs/2603.05451">https://arxiv.org/abs/2603.05451</a></li>
+</ul>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://www.zhihu.com/question/1964791844773822881/answer/1971378739620329005">https://www.zhihu.com/question/1964791844773822881/answer/1971378739620329005</a></li>
 </ul>
@@ -353,7 +438,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -448,6 +533,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>

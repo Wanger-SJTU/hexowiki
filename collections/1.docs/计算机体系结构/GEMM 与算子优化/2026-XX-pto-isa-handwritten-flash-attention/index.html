@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,26 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Flash-Attention加速的难点">Flash Attention加速的难点</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Flash-Attention-PTO初级写法：20-性能写法">Flash Attention PTO初级写法：20%性能写法</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Flash-Attention-PTO中级写法：80-性能写法">Flash Attention PTO中级写法：80%性能写法</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Flash-Attention-PTO高级写法：100-性能写法">Flash Attention PTO高级写法：100%性能写法</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#总结：PTO可以写出高性能算子吗？">总结：PTO可以写出高性能算子吗？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,144 +288,57 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: PTO-ISA、FlashAttention、算子手写、DSL、英伟达 ｜ 主题：计算机体系结构&#x2F;GEMM 与算子优化 ｜ 摘要：用 PTO-ISA 手写极致性能 Flash Attention——新式 tile 级 DSL 与 CUDA 手写算子的对照实践。 ｜ 联系：与 PTO-ISA 手搓矩阵求逆（同系列求逆篇）、Triton&#x2F;cuTile&#x2F;PTO-ISA 之争（生态层）、FA1-4 代际总纲（CUDA 实现史）构成「求逆-生态-FA」PTO 三线。</p>
 </blockquote>
-<p>如何用PTO手写极致性能Flash Attention<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/14d7484afa_v2-c6ba1dbe7e194c248d6902972c7435f9_l.jpg_source_32738c0c" alt="图片"><br>乱序摸鱼<br>​<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/5449db1730.jpg" alt="图片"><br>菊场架构布道师</p>
-<p>已关注<br>melonedo、BobHuang 等 120 人赞同了该文章</p>
-<p>PTO (Parallel Tile Operation)是昇腾CANN设计的一套跨平台高性能的虚拟指令集。</p>
+<p>**PTO (Parallel Tile Operation)**是<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=%E6%98%87%E8%85%BECANN&zhida_source=entity">昇腾CANN</a>设计的一套跨平台高性能的虚拟指令集。</p>
 <p>它可以跑在目前你能看到和未来看到的所有昇腾芯片上，也可以跑在CPU上。理论上适配得当的话，也可以跑在其他各种NPU上。</p>
 <p>它是有架构约束力的，未来的昇腾芯片，会按照PTO定义的接口设计芯片，确保跨代兼容。(因为我们就是设计芯片的团队，没有中间商赚差价)。</p>
-<p>它也可以是高性能的，本文教你如何用PTO Instruction手写一个高性能Flash Attention算子。如果你有昇腾卡，910B的话，照着我说的方法用PTO指令去写，可以写出个150TFLOPS的高性能的FA，自己测量一下是不是可以达到。910B已经是我们7年前设计的芯片了，难用是难用，但是有了PTO以后，感觉还行了。</p>
-<p>这个性能大概是用0.95x - 1.0x 的AscendC手写极致性能Kernel的水平，FA MFU在50%左右，但是你使用的代码行数只有AscendC的十分之一。具体代码请参见：</p>
-<p>PTO-ISA 代码仓</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/28332678a8.jpg" alt="图片"><br>Flash Attention加速的难点Flash Attention是Transformer架构中核心的算法，也是各个AI芯片军备竞赛的核心算法。听说英伟达的Blackwell B200就是因为FA性能不咋滴，才迅速推出的B300。</p>
-<p>如果我们看FA的原始算法，已经是天然的Tile编程了。但是Tri Dao的Tiling，是基于GPU精心调配的。下面我们需要把它改一改，适配到昇腾芯片上。</p>
+<p>它也可以是高性能的，本文教你如何用PTO Instruction手写一个高性能<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=Flash+Attention&zhida_source=entity">Flash Attention</a>算子。如果你有昇腾卡，910B的话，照着我说的方法用PTO指令去写，可以写出个<strong>150TFLOPS</strong>的高性能的FA，自己测量一下是不是可以达到。910B已经是我们7年前设计的芯片了，难用是难用，但是有了PTO以后，感觉还行了。</p>
+<p>**这个性能大概是用0.95x - 1.0x 的AscendC手写极致性能Kernel的水平，FA MFU在50%左右，但是你使用的代码行数只有AscendC的十分之一。**具体代码请参见：</p>
+<p><a href="https://link.zhihu.com/?target=https://gitcode.com/cann/pto-isa/">PTO-ISA 代码仓</a></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/d5c075cb2a.jpg" alt="图片"></p>
+<h2 id="Flash-Attention加速的难点"><a href="#Flash-Attention加速的难点" class="headerlink" title="Flash Attention加速的难点"></a>Flash Attention加速的难点</h2><p>Flash Attention是<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=Transformer%E6%9E%B6%E6%9E%84&zhida_source=entity">Transformer架构</a>中核心的算法，也是各个AI芯片军备竞赛的核心算法。听说英伟达的Blackwell B200就是因为FA性能不咋滴，才迅速推出的B300。</p>
+<p>如果我们看FA的原始算法，已经是天然的Tile编程了。但是<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=Tri+Dao&zhida_source=entity">Tri Dao</a>的Tiling，是基于GPU精心调配的。下面我们需要把它改一改，适配到昇腾芯片上。</p>
 <p>Tile编程的好处是，控制适中，大小可调。把Tile调整到芯片SRAM的大小后，就天然享受到了片内存储的Locality收益。写一个FA的好的算法，就是如何调整这些Tile的控制流，编排出一套高效的集装箱集散港口。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/b913e0d456.jpg" alt="图片"><br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/7e690de144_v2-207d19760c1102872e98fd58d8445b06_1440w.jpg" alt="图片"><br>如上图所示，如果把上图的一个数据块当作规整的集装箱，那么你看到的就是一个一个集装箱在那里运转。你坐在调度中心，去指挥各个部件，把这一套系统运转起来。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/07de005e14_v2-631398f998d2bc6001dbd704e2ed1c78_1440w.jpg" alt="图片"><br>Flash Attention PTO初级写法：20%性能写法如果用PTO指令的代码去写Flash Attention, 小白程序员会写成这个样子：</p>
-<pre><code>parallel_for (int b = 0; b   kB; ++b) {
-    for (int h = 0; h   kH; ++h) {
-        GlobalQ qGlobal(b, h, 0, 0, kH, kS, kD);
-        GlobalK kGlobal(b, h, 0, 0, kH, kS, kD);
-        GlobalV vGlobal(b, h, 0, 0, kH, kS, kD);
-        GlobalO oGlobal(b, h, 0, 0, kH, kS, kD);
-        //运入停车场
-        TLOAD(qTile, qGlobal);
-        TLOAD(kTile, kGlobal);
-        TLOAD(vTile, vGlobal);
-        TLOAD(oTile, oGlobal);
-        //停车场卸货，集装箱拆成小箱子
-        TEXRACT(qLeft, qTile);
-        TTRANS(ktTile, kTile, kTile);
-        TEXRACT(kRight, ktTile);
-        //矩阵工厂运算QxK
-        TMATMUL(scoresAcc, qLeft, kRight);
-        TMOV(scores, scoresAcc);
-        //向量工厂运算Softmax和global sum, global max
-        TMULS(scores, scores, scale);
-        TROWMAX(rowMax, scores, scores);
-        TROWEXPANDSUB(scoresCentered, scores, rowMax);
-        TEXP(expScores, scoresCentered);
-        TROWSUM(rowSum, expScores, expScores);
-        TROWEXPANDDIV(probs, expScores, rowSum);
-        TMOV(pLeft, probs);
-        //矩阵工厂运算PxV
-        TMOV(vRight, vTile);
-        TMATMUL(outAcc, pLeft, vRight);
-        //运出停车场
-        TSTORE(oGlobal, outAcc);
-    }
-}
-</code></pre>
-<p>当然，如果你这样写了后，功能上能够跑通，但是性能会比较差。大概是目标性能的10%吧。为什么性能这么差？原因在与矩阵工厂和向量工厂没有并行起来。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/a6c06ab23f.jpg" alt="图片"><br>这个链条是一个非常串行的过程。另外芯片的CUBE工厂还比较珍贵，QxK和PxV还需要共享一个工厂，根本没法流水线起来。即使我们上了所谓的SPMD并行(Single-Program-Multiple-Data)，那么性能还是会很差的。这就是为什么我们说，SPMD只是用来保底，没法写出高性能算法的。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/69b5506cf1_v2-1e2c70c6b3b0029e68f11f57495d48c3_1440w.jpg" alt="图片"><br>Flash Attention PTO中级写法：80%性能写法在910B上，我们有24个CUBE工厂，48个VEC工厂。这些工厂们的集装箱流动和调度效率，决定了我们的最终性能。那么我们怎么把他们调度起来呢？核间流水线并行！</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/f8750bf8a0.jpg" alt="图片"><br>这样我们在每个工厂那里加一个死循环，让这些工厂流水线起来，流水的中间数据放在910B的巨大的L2 Cache上，伪代码如下：</p>
-<pre><code>  //步骤1 矩阵工厂流水线 QxK
-  while(1) {
-     //可并行
-     parallel_for() {
-        TLOAD(qTile, qGlobal);
-        TLOAD(kTile, kGlobal);
-        TLOAD(vTile, vGlobal);
-        //停车场卸货，集装箱拆成小箱子
-        TEXRACT(qLeft, qTile);
-        TTRANS(ktTile, kTile, kTile);
-        TEXRACT(kRight, ktTile);
-        //矩阵工厂运算QxK
-        TMATMUL(scoresAcc, qLeft, kRight);
-        TMOV(scores, scoresAcc);
-        //把Tile写入巨大的L2 Queue
-        TPUSH(stage1, outAcc);
-     }
-  }
-  //步骤2 向量工厂流水线 SOFTMAX
-  while(1) {
-     //可并行
-     parallel_for() {
-        //从上一个流水线获取一个Tile
-        TPOP(scores, stage2);
-        TMULS(scores, scores, scale);
-        TROWEXPANDSUB(scoresCentered, scores, rowMax);
-        TEXP(expScores, scoresCentered);
-        TROWEXPANDDIV(probs, expScores, rowSum);
-        //把Tile押入下个流水线
-        TPUSH(probs, stage2);
-    }
-  }
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/ed028d0877.jpg" alt="图片"></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/07a6445f14.jpg" alt="图片"></p>
+<p>如上图所示，如果把上图的一个数据块当作规整的集装箱，那么你看到的就是一个一个集装箱在那里运转。你坐在调度中心，去指挥各个部件，把这一套系统运转起来。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/b32c5a9439.jpg" alt="图片"></p>
+<h2 id="Flash-Attention-PTO初级写法：20-性能写法"><a href="#Flash-Attention-PTO初级写法：20-性能写法" class="headerlink" title="Flash Attention PTO初级写法：20%性能写法"></a>Flash Attention PTO初级写法：20%性能写法</h2><p>如果用PTO指令的代码去写Flash Attention, 小白程序员会写成这个样子：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line">parallel_for (int b = 0; b &lt; kB; ++b) &#123;</span><br><span class="line">    for (int h = 0; h &lt; kH; ++h) &#123;</span><br><span class="line">        GlobalQ qGlobal(b, h, 0, 0, kH, kS, kD);</span><br><span class="line">        GlobalK kGlobal(b, h, 0, 0, kH, kS, kD);</span><br><span class="line">        GlobalV vGlobal(b, h, 0, 0, kH, kS, kD);</span><br><span class="line">        GlobalO oGlobal(b, h, 0, 0, kH, kS, kD);</span><br><span class="line">        //运入停车场</span><br><span class="line">        TLOAD(qTile, qGlobal);</span><br><span class="line">        TLOAD(kTile, kGlobal);</span><br><span class="line">        TLOAD(vTile, vGlobal);</span><br><span class="line">        TLOAD(oTile, oGlobal);</span><br><span class="line">        //停车场卸货，集装箱拆成小箱子</span><br><span class="line">        TEXRACT(qLeft, qTile);</span><br><span class="line">        TTRANS(ktTile, kTile, kTile);</span><br><span class="line">        TEXRACT(kRight, ktTile);</span><br><span class="line">        //矩阵工厂运算QxK</span><br><span class="line">        TMATMUL(scoresAcc, qLeft, kRight);</span><br><span class="line">        TMOV(scores, scoresAcc);</span><br><span class="line">        //向量工厂运算Softmax和global sum, global max</span><br><span class="line">        TMULS(scores, scores, scale);</span><br><span class="line">        TROWMAX(rowMax, scores, scores);</span><br><span class="line">        TROWEXPANDSUB(scoresCentered, scores, rowMax);</span><br><span class="line">        TEXP(expScores, scoresCentered);</span><br><span class="line">        TROWSUM(rowSum, expScores, expScores);</span><br><span class="line">        TROWEXPANDDIV(probs, expScores, rowSum);</span><br><span class="line">        TMOV(pLeft, probs);</span><br><span class="line">        //矩阵工厂运算PxV</span><br><span class="line">        TMOV(vRight, vTile);</span><br><span class="line">        TMATMUL(outAcc, pLeft, vRight);</span><br><span class="line">        //运出停车场</span><br><span class="line">        TSTORE(oGlobal, outAcc);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
-  //步骤3 矩阵工厂流水线 PxV
-  while(1) {
-     //可并行
-     parallel_for() {
-        //矩阵工厂运算PxV
-        TPOP(vTile, stage2)
-        TMOV(vRight, vTile);
-        TMATMUL(outAcc, pLeft, vRight);
-         //运出停车场
-        TSTORE(oGlobal, outAcc);
-     }
-  }
-  //步骤4 向量工厂流水线 Global Update
-  while(1) {
-     //不可并行，Global Update
-     for() {
-        TPOP(stage1)
-        TLOAD(expScores, globalScores);
-        TROWSUM(rowSum, expScores, expScores);
-        TROWEXPANDDIV(probs, expScores, rowSum);
-        //全局累加
-        TSTORE(expScores, globalScores);
-    }
-  }
-</code></pre>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/2752f5dbee_v2-fd260124d23db0ce7d07d16725b94b1a_1440w.jpg" alt="图片"><br>如上所示，我们把Flash Attention分成4个步骤，这四个步骤流动的都是tile。这些tile暂存在910B的巨大L2 Cache里面。每个工厂，源源不断的从自己对应的L2 Cache里面TLOAD进来，进行相同的流程处理。</p>
-<p>这个就是我们说的软流水技术（Decoupled Software Pipelining）技术。这个技术的好处就是让每个核处理相同的内容，指令的locality非常好，数据都变成了streaming in和streaming out。</p>
-<p>上述讲的是伪代码，具体的代码请看我们的代码仓：PTO-ISA 代码仓</p>
+<p>当然，如果你这样写了后，功能上能够跑通，但是性能会比较差。大概是目标性能的10%吧。为什么性能这么差？原因在与矩阵工厂和向量工厂没有并行起来。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/8b76f4e30c.jpg" alt="图片"></p>
+<p>这个链条是一个非常串行的过程。另外芯片的CUBE工厂还比较珍贵，QxK和PxV还需要共享一个工厂，根本没法流水线起来。即使我们上了所谓的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=SPMD%E5%B9%B6%E8%A1%8C&zhida_source=entity">SPMD并行</a>(Single-Program-Multiple-Data)，那么性能还是会很差的。这就是为什么我们说，SPMD只是用来保底，没法写出高性能算法的。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/b84ce9c36d.jpg" alt="图片"></p>
+<h2 id="Flash-Attention-PTO中级写法：80-性能写法"><a href="#Flash-Attention-PTO中级写法：80-性能写法" class="headerlink" title="Flash Attention PTO中级写法：80%性能写法"></a>Flash Attention PTO中级写法：80%性能写法</h2><p>在910B上，我们有24个CUBE工厂，48个VEC工厂。这些工厂们的集装箱流动和调度效率，决定了我们的最终性能。那么我们怎么把他们调度起来呢？核间流水线并行！</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/276d79d794.jpg" alt="图片"></p>
+<p>这样我们在每个工厂那里加一个死循环，让这些工厂流水线起来，流水的中间数据放在910B的巨大的L2 Cache上，伪代码如下：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br></pre></td><td class="code"><pre><span class="line">//步骤1 矩阵工厂流水线 QxK</span><br><span class="line">while(1) &#123;</span><br><span class="line">   //可并行</span><br><span class="line">   parallel_for() &#123;</span><br><span class="line">      TLOAD(qTile, qGlobal);</span><br><span class="line">      TLOAD(kTile, kGlobal);</span><br><span class="line">      TLOAD(vTile, vGlobal);</span><br><span class="line">      //停车场卸货，集装箱拆成小箱子</span><br><span class="line">      TEXRACT(qLeft, qTile);</span><br><span class="line">      TTRANS(ktTile, kTile, kTile);</span><br><span class="line">      TEXRACT(kRight, ktTile);</span><br><span class="line">      //矩阵工厂运算QxK</span><br><span class="line">      TMATMUL(scoresAcc, qLeft, kRight);</span><br><span class="line">      TMOV(scores, scoresAcc);</span><br><span class="line">      //把Tile写入巨大的L2 Queue</span><br><span class="line">      TPUSH(stage1, outAcc);</span><br><span class="line">   &#125;</span><br><span class="line">&#125;</span><br><span class="line">//步骤2 向量工厂流水线 SOFTMAX</span><br><span class="line">while(1) &#123;</span><br><span class="line">   //可并行</span><br><span class="line">   parallel_for() &#123;</span><br><span class="line">      //从上一个流水线获取一个Tile</span><br><span class="line">      TPOP(scores, stage2);</span><br><span class="line">      TMULS(scores, scores, scale);</span><br><span class="line">      TROWEXPANDSUB(scoresCentered, scores, rowMax);</span><br><span class="line">      TEXP(expScores, scoresCentered);</span><br><span class="line">      TROWEXPANDDIV(probs, expScores, rowSum);</span><br><span class="line">      //把Tile押入下个流水线</span><br><span class="line">      TPUSH(probs, stage2);</span><br><span class="line">  &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">//步骤3 矩阵工厂流水线 PxV</span><br><span class="line">while(1) &#123;</span><br><span class="line">   //可并行</span><br><span class="line">   parallel_for() &#123;</span><br><span class="line">      //矩阵工厂运算PxV</span><br><span class="line">      TPOP(vTile, stage2)</span><br><span class="line">      TMOV(vRight, vTile);</span><br><span class="line">      TMATMUL(outAcc, pLeft, vRight);</span><br><span class="line">       //运出停车场</span><br><span class="line">      TSTORE(oGlobal, outAcc);</span><br><span class="line">   &#125;</span><br><span class="line">&#125;</span><br><span class="line">//步骤4 向量工厂流水线 Global Update</span><br><span class="line">while(1) &#123;</span><br><span class="line">   //不可并行，Global Update</span><br><span class="line">   for() &#123;</span><br><span class="line">      TPOP(stage1)</span><br><span class="line">      TLOAD(expScores, globalScores);</span><br><span class="line">      TROWSUM(rowSum, expScores, expScores);</span><br><span class="line">      TROWEXPANDDIV(probs, expScores, rowSum);</span><br><span class="line">      //全局累加</span><br><span class="line">      TSTORE(expScores, globalScores);</span><br><span class="line">  &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/219c16ddca.jpg" alt="图片"></p>
+<p>如上所示，我们把Flash Attention分成4个步骤，这四个步骤流动的都是tile。这些tile暂存在910B的巨大L2 Cache里面。每个工厂，源源不断的从自己对应的L2 Cache里面TLOAD进来，进行相同的流程处理。</p>
+<p>这个就是我们说的软流水技术（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=Decoupled+Software+Pipelining&zhida_source=entity">Decoupled Software Pipelining</a>）技术。这个技术的好处就是让每个核处理相同的内容，指令的locality非常好，数据都变成了streaming in和streaming out。</p>
+<p>上述讲的是伪代码，具体的代码请看我们的代码仓：<a href="https://link.zhihu.com/?target=https://gitcode.com/cann/pto-isa/">PTO-ISA 代码仓</a></p>
 <p>FA的代码写在kernels&#x2F;manual&#x2F;a2a3&#x2F;flash_atten里面，欢迎试用。我们把上述四个步骤写在了三个函数里面，</p>
 <p>让不同的核流水并行起来。他们之间pto_macro_fa_softmax.cpp, pto_macro_fa_gu.cpp, pto_macro_fa_matmul.cpp三个函数里面。</p>
-<p>照着代码仓里面的写法，你可以学习如何把CUBE和VEC写成software pipeline的写法。后续PTO会增加核间同步的模板（SPMD，MPMD，PIPELINE）三种模板供大家比葫芦画瓢。</p>
-<p>Flash Attention PTO高级写法：100%性能写法当然上面的代码，只能写出峰值性能的80%水平。下一步就是对PTO的代码进行Performance Tunring了。调优的手段在于这几个流水线的load balance。</p>
-<p>性能调优第一法：调旋钮</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/7c5c02662c_v2-7b957a3b5ca9d87f529b366d97bc0c4a_1440w.jpg" alt="图片"><br>在PTO指令里面，调整旋钮是经常用的调优手段，也就是定义每个阶段数据的切分规则。</p>
-<p>&#x2F;&#x2F;原始Tile，4KB Tile<br>Tile Vec, 64, 64, int8_t  a;</p>
-<p>&#x2F;&#x2F;横着切，1KB Tile Array<br>Tile Vec, 16, 64, int8_t  a[4];</p>
-<p>&#x2F;&#x2F;纵着切，1KB Tile Array<br>Tile Vec, 64, 16, int8_t  a[4];</p>
-<p>&#x2F;&#x2F;全部切，256KB 二维 Tile Array<br>Tile Vec, 16, 16, int8_t  a[4][4];</p>
+<p>照着代码仓里面的写法，你可以学习如何把CUBE和VEC写成<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=software+pipeline&zhida_source=entity">software pipeline</a>的写法。后续PTO会增加核间同步的模板（SPMD，MPMD，PIPELINE）三种模板供大家比葫芦画瓢。</p>
+<h2 id="Flash-Attention-PTO高级写法：100-性能写法"><a href="#Flash-Attention-PTO高级写法：100-性能写法" class="headerlink" title="Flash Attention PTO高级写法：100%性能写法"></a>Flash Attention PTO高级写法：100%性能写法</h2><p>当然上面的代码，只能写出峰值性能的80%水平。下一步就是对PTO的代码进行Performance Tunring了。调优的手段在于这几个流水线的load balance。</p>
+<p><strong>性能调优第一法：调旋钮</strong></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/a12bf59196.jpg" alt="图片"></p>
+<p>在PTO指令里面，调整旋钮是经常用的调优手段，也就是定义每个阶段数据的切分规则。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">//原始Tile，4KB Tile</span><br><span class="line">Tile&lt;Vec, 64, 64, int8_t&gt; a;</span><br><span class="line"></span><br><span class="line">//横着切，1KB Tile Array</span><br><span class="line">Tile&lt;Vec, 16, 64, int8_t&gt; a[4];</span><br><span class="line"></span><br><span class="line">//纵着切，1KB Tile Array</span><br><span class="line">Tile&lt;Vec, 64, 16, int8_t&gt; a[4];</span><br><span class="line"></span><br><span class="line">//全部切，256KB 二维 Tile Array</span><br><span class="line">Tile&lt;Vec, 16, 16, int8_t&gt; a[4][4];</span><br></pre></td></tr></table></figure>
+
 <p>通过上述的代码，你可以写出各种奇形怪状的Tile，但是他们一定要对齐，一定要是512字节的2的次幂倍数。这样我们的编译器才不会脑残。</p>
 <p>调整旋钮后，重新编译一下，就可以在卡上跑了，效率爆表。</p>
 <p>如果你觉得人调起来很复杂，我们用AI Agent调整Tile旋钮，目前也可以跑起来。目前Cursor和Codex都能调的不错。</p>
-<p>性能调优第二法：合适位置加预取</p>
+<p><strong>性能调优第二法：合适位置加预取</strong></p>
 <p>我们通过PTO performance monitor看到，第一个阶段的矩阵QxK阶段矩阵乘的利用率不高。怀疑是L2 Cache Miss所致。原因在于我们的CUBE速度过快了，SOC无法提前从HBM取数进来。</p>
-<p>所以，为了进一步提升性能，我们在第一个阶段，增加一条预取的操作 PTO_PREFETCH。PTO的预取会调用底层芯片的SDMA加速器（Slave DMA），在矩阵乘在算当前Batch的时候，将下一层的矩阵乘Q和V预取进来。</p>
+<p>所以，为了进一步提升性能，我们在第一个阶段，增加一条预取的操作 PTO_PREFETCH。PTO的预取会调用底层芯片的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=SDMA&zhida_source=entity">SDMA</a>加速器（Slave DMA），在矩阵乘在算当前Batch的时候，将下一层的矩阵乘Q和V预取进来。</p>
 <p>这样终于把HBM的带宽给打满了，性能才到了100%。</p>
-<p>这个是我们最后实测的性能数据，大家Ascend 910B的卡的同学，可以扒出来这段代码实测一下。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/c430649de7.jpg" alt="图片"><br>总结：PTO可以写出高性能算子吗？我们从这次实际实测来看，PTO纯粹靠Tile编程，就可以达到Ascend C手写极致性能的效果。但是我们写这段代码，只用了一天的时间，Ascend C手撸汇编需要至少一个月的时间。这就能看出其中的效率差异。</p>
+<p>这个是我们最后实测的性能数据，大家<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=268283329&content_type=Article&match_order=1&q=Ascend+910B&zhida_source=entity">Ascend 910B</a>的卡的同学，可以扒出来这段代码实测一下。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/ac100377c0.jpg" alt="图片"></p>
+<h2 id="总结：PTO可以写出高性能算子吗？"><a href="#总结：PTO可以写出高性能算子吗？" class="headerlink" title="总结：PTO可以写出高性能算子吗？"></a>总结：PTO可以写出高性能算子吗？</h2><p>我们从这次实际实测来看，PTO纯粹靠Tile编程，就可以达到Ascend C手写极致性能的效果。但是我们写这段代码，只用了一天的时间，Ascend C手撸汇编需要至少一个月的时间。这就能看出其中的效率差异。</p>
 <p>欢迎大家把我们的代码拷贝过去，实现一版更骚气的流水排布出来。</p>
 <p>极致的性能在于如何把并行度和局部性发挥出来。Tile编程只是让这个过程变得更容易一些。</p>
-<p>编辑于 2025-12-29 17:00・广东<br>Flash</p>
-<p>字节自研大模型，豆包大模型特惠来袭！<br>多模态理解能力，一流的GUI操作能力，日均tokens使用量超180万亿，新用户仅需40元，即享约800万tokens查看详情多模态理解能力，一流的GUI操作能力，日均tokens使用量超180万亿，新用户仅需40元，即享约800万tokens 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GEMM%20%E4%B8%8E%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-pto-isa-handwritten-flash-attention/asset/9803ea8034.jpg" alt="图片"><br>火山引擎的广告</p>
-<p>​赞同 120​​34 条评论​170 ​5 ​分享</p>
-<p>​申请转载​​</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/1988565015914107985">https://zhuanlan.zhihu.com/p/1988565015914107985</a></li>
 </ul>
@@ -452,7 +385,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

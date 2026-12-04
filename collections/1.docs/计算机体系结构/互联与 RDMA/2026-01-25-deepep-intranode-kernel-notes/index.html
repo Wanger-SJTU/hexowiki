@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Wed Dec 02">Wed Dec 02</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,62 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#前言">前言</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#NVLink-P2P-通信基础">NVLink P2P 通信基础</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#CUDA-IPC：单机多卡跨进程显存共享">CUDA IPC：单机多卡跨进程显存共享</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#P2P-访问及内存序与同步语义">P2P 访问及内存序与同步语义</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#DeepEP-Intranode-实现">DeepEP Intranode 实现</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#DeepEP通信的顶层设计">DeepEP通信的顶层设计</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#get-dispatch-layout">get_dispatch_layout</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Notify-Dispatch">Notify Dispatch</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Dispatch之Sender">Dispatch之Sender</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Dispatch之Receiver">Dispatch之Receiver</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Notify-Combine">Notify Combine</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Combine之Sender">Combine之Sender</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Combine之Receiver">Combine之Receiver</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#others">others</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,756 +324,747 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: DeepEP、Intranode、NVLink、kernel 走读、All-to-All ｜ 主题：计算机体系结构&#x2F;互联与 RDMA ｜ 摘要：DeepEP 节点内（NVLink）路径的 kernel 级乱谈——All-to-All dispatch&#x2F;combine 在单机八卡上的缓冲、拷贝与同步实现细节。 ｜ 联系：与 DeepEP 通信机制&#x2F;图解（机制层）、DeepEP 双栈（跨节点 RDMA 侧）、NVLink&#x2F;NVSwitch 深度解析（链路层）、GC-MoE（通信出 SM 的对照组）构成「单机内-跨节点-链路-创新」四层；与 MoE dispatch combine 单卡通信（单卡对照）互补。</p>
 </blockquote>
-<p>乱谈kernel之DeepEP Intranode<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-01-25-deepep-intranode-kernel-notes/asset/5b9a4d505e.jpg" alt="图片"><br>是小肖啊</p>
-<p>AIInfra入门，学艺不精</p>
-<p>​关注他<br>收录于 · 乱谈kernel</p>
-<p>50 人赞同了该文章</p>
-<p>​目录</p>
-<p>前言随着混合专家模型（MoE）的流行，跨 GPU 的通信效率——尤其是处理动态 Token 分发的效率——已成为制约性能的关键瓶颈。DeepEP 是 DeepSeek 开源的高性能通信库，专门针对这一场景进行了优化。</p>
-<p>本文主要记录了 DeepEP 单机（Intranode）通信部分的源码分析。我们将从 Python 层的 API 接口出发，逐步深入到底层的 CUDA Kernel 实现，探讨它是如何利用 NVLink 解决动态形状（Dynamic Shape）下的 All-to-All 通信难题。</p>
-<p>本文主要梳理了以下技术细节：</p>
-<ul>
-<li>NVLink P2P 基础：CUDA IPC 句柄管理与内存序（Memory Order）语义在跨设备访问中的应用。</li>
-<li>通信架构设计：Dispatch（分发）与 Combine（归约）的两阶段流程，以及基于 Ring Buffer 的流水线机制。</li>
-<li>核心 Kernel 拆解：分析 notify_dispatch、dispatch 和 combine 的具体实现逻辑，包括 Block&#x2F;Warp 的任务划分与跨 GPU 同步策略。NVLink P2P 通信基础CUDA IPC：单机多卡跨进程显存共享CUDA IPC 的基本原理</li>
-</ul>
-<p>在单机多卡训练场景中，多个进程各自控制一块 GPU，它们需要高效地共享显存数据。CUDA 提供了 Inter-Process Communication (IPC) 机制，允许一个进程将其分配的显存暴露给其他进程，其他进程可以通过获取到的指针直接访问这块显存，而无需通过 CPU 中转或使用网络通信。</p>
-<p>CUDA IPC 的核心思想是显存句柄（Memory Handle）的序列化和反序列化。一个典型的流程包括：</p>
-<ul>
-<li>进程 A 分配显存：使用 cudaMalloc 或 CUDA Driver API 分配一块显存</li>
-<li>进程 A 导出句柄：调用 cudaIpcGetMemHandle 获取一个序列化的句柄（本质是一个字节数组）</li>
-<li>进程 A 传递句柄：通过进程间通信方式（如共享内存、网络、或 PyTorch Distributed 的 all_gather）将句柄发送给进程 B</li>
-<li>进程 B 打开句柄：调用 cudaIpcOpenMemHandle 将句柄反序列化为本地指针</li>
-<li>进程 B 访问显存：通过该指针直接读写进程 A 的显存值得注意的是，CUDA 11.7 引入了新的 Fabric Handle 机制（CU_MEM_HANDLE_TYPE_FABRIC），它是对传统 IPC 的改进，提供了更灵活的内存管理和跨设备访问能力。DeepEP 通过 use_fabric 参数支持这两种方式。</li>
-</ul>
-<p>DeepEP 中的实现</p>
-<p>DeepEP 通过 SharedMemoryAllocator 类封装了 CUDA IPC 的完整流程，并在 Buffer 类的初始化和同步阶段建立 P2P 通信基础设施。</p>
+<h2 id="前言"><a href="#前言" class="headerlink" title="前言"></a>前言</h2><p>随着<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=%E6%B7%B7%E5%90%88%E4%B8%93%E5%AE%B6%E6%A8%A1%E5%9E%8B&zhida_source=entity">混合专家模型</a>（MoE）的流行，跨 GPU 的通信效率——尤其是处理动态 Token 分发的效率——已成为制约性能的关键瓶颈。<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=DeepEP&zhida_source=entity">DeepEP</a> 是 DeepSeek 开源的高性能通信库，专门针对这一场景进行了优化。</p>
+<p>本文主要记录了 DeepEP <strong>单机（Intranode）通信</strong>部分的源码分析。我们将从 Python 层的 API 接口出发，逐步深入到底层的 CUDA Kernel 实现，探讨它是如何利用 NVLink 解决动态形状（Dynamic Shape）下的 All-to-All 通信难题。</p>
+<p><strong>本文主要梳理了以下技术细节：</strong></p>
 <ol>
-<li>分配本地显存</li>
+<li><strong>NVLink <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=P2P&zhida_source=entity">P2P</a> 基础</strong>：<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=CUDA+IPC&zhida_source=entity">CUDA IPC</a> 句柄管理与内存序（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=Memory+Order&zhida_source=entity">Memory Order</a>）语义在跨设备访问中的应用。</li>
+<li><strong>通信架构设计</strong>：Dispatch（分发）与 Combine（归约）的两阶段流程，以及基于 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=Ring+Buffer&zhida_source=entity">Ring Buffer</a> 的流水线机制。</li>
+<li><strong>核心 Kernel 拆解</strong>：分析 <code>notify_dispatch</code>、<code>dispatch</code> 和 <code>combine</code> 的具体实现逻辑，包括 Block&#x2F;Warp 的任务划分与跨 GPU 同步策略。</li>
 </ol>
-<p>SharedMemoryAllocator::malloc 方法根据 use_fabric 的值选择不同的分配策略：</p>
+<h2 id="NVLink-P2P-通信基础"><a href="#NVLink-P2P-通信基础" class="headerlink" title="NVLink P2P 通信基础"></a>NVLink P2P 通信基础</h2><h3 id="CUDA-IPC：单机多卡跨进程显存共享"><a href="#CUDA-IPC：单机多卡跨进程显存共享" class="headerlink" title="CUDA IPC：单机多卡跨进程显存共享"></a>CUDA IPC：单机多卡跨进程显存共享</h3><p><strong>CUDA IPC 的基本原理</strong></p>
+<p>在单机多卡训练场景中，多个进程各自控制一块 GPU，它们需要高效地共享显存数据。CUDA 提供了 Inter-Process Communication (IPC) 机制，允许一个进程将其分配的显存暴露给其他进程，其他进程可以通过获取到的指针直接访问这块显存，而无需通过 CPU 中转或使用网络通信。</p>
+<p>CUDA IPC 的核心思想是<strong>显存句柄（Memory Handle）的序列化和反序列化</strong>。一个典型的流程包括：</p>
+<ol>
+<li><strong>进程 A 分配显存</strong>：使用 <code>cudaMalloc</code> 或 CUDA Driver API 分配一块显存</li>
+<li><strong>进程 A 导出句柄</strong>：调用 <code>cudaIpcGetMemHandle</code> 获取一个序列化的句柄（本质是一个字节数组）</li>
+<li><strong>进程 A 传递句柄</strong>：通过进程间通信方式（如共享内存、网络、或 PyTorch Distributed 的 <code>all_gather</code>）将句柄发送给进程 B</li>
+<li><strong>进程 B 打开句柄</strong>：调用 <code>cudaIpcOpenMemHandle</code> 将句柄反序列化为本地指针</li>
+<li><strong>进程 B 访问显存</strong>：通过该指针直接读写进程 A 的显存</li>
+</ol>
+<p>值得注意的是，CUDA 11.7 引入了新的 <strong>Fabric Handle</strong> 机制（<code>CU_MEM_HANDLE_TYPE_FABRIC</code>），它是对传统 IPC 的改进，提供了更灵活的内存管理和跨设备访问能力。DeepEP 通过 <code>use_fabric</code> 参数支持这两种方式。</p>
+<hr>
+<p><strong>DeepEP 中的实现</strong></p>
+<p>DeepEP 通过 <code>SharedMemoryAllocator</code> 类封装了 CUDA IPC 的完整流程，并在 <code>Buffer</code> 类的初始化和同步阶段建立 P2P 通信基础设施。</p>
+<p><strong>1. 分配本地显存</strong></p>
+<p><code>SharedMemoryAllocator::malloc</code> 方法根据 <code>use_fabric</code> 的值选择不同的分配策略：</p>
 <ul>
-<li><p>Fabric 方式：通过 CUDA Driver API 的 cuMemCreate 创建物理内存分配，使用 cuMemAddressReserve 预留虚拟地址空间，再通过 cuMemMap 将物理内存映射到虚拟地址。这种方式相比传统的 cudaMalloc 更加灵活，允许细粒度的内存控制。关键的是，分配完成后需要调用 cuMemSetAccess 设置所有 GPU 的访问权限（CU_MEM_ACCESS_FLAGS_PROT_READWRITE），这样任何 GPU 都可以在后续获取句柄后访问这块显存。&#x2F;&#x2F; Fabric 方式分配显存（简化版）<br>CUmemGenericAllocationHandle handle;<br>cuMemCreate( handle, size,  prop, 0);<br>cuMemAddressReserve((CUdeviceptr*)ptr, size, granularity, 0, 0);<br>cuMemMap((CUdeviceptr)*ptr, size, 0, handle, 0);<br>cu_mem_set_access_all(*ptr, size);  &#x2F;&#x2F; 关键：设置所有 GPU 可访问</p>
-</li>
-<li><p>传统 IPC 方式：直接使用 cudaMalloc，简单直接。在 Buffer 构造函数中，每个 rank 分配的显存不仅包括数据缓冲区（num_nvl_bytes），还包括用于同步的 barrier 信号区域（barrier_signal_bytes）以及存储指针数组的区域：</p>
-</li>
+<li><strong>Fabric 方式</strong>：通过 CUDA Driver API 的 <code>cuMemCreate</code> 创建物理内存分配，使用 <code>cuMemAddressReserve</code> 预留虚拟地址空间，再通过 <code>cuMemMap</code> 将物理内存映射到虚拟地址。这种方式相比传统的 <code>cudaMalloc</code> 更加灵活，允许细粒度的内存控制。关键的是，分配完成后需要调用 <code>cuMemSetAccess</code> 设置所有 GPU 的访问权限（<code>CU_MEM_ACCESS_FLAGS_PROT_READWRITE</code>），这样任何 GPU 都可以在后续获取句柄后访问这块显存。</li>
 </ul>
-<p>shared_memory_allocator.malloc( buffer_ptrs[nvl_rank],<br>    num_nvl_bytes + barrier_signal_bytes + buffer_ptr_bytes + barrier_signal_ptr_bytes);<br>分配完成后，buffer_ptrs[nvl_rank] 指向本地显存的起始地址，buffer_ptrs_gpu 则指向显存中用于存储所有 ranks 指针数组的位置（GPU 侧地址）。</p>
-<ol start="2">
-<li>导出显存句柄</li>
-</ol>
-<p>SharedMemoryAllocator::get_mem_handle 方法将本地显存指针转换为可序列化的句柄：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">// Fabric 方式分配显存（简化版）</span><br><span class="line">CUmemGenericAllocationHandle handle;</span><br><span class="line">cuMemCreate(&amp;handle, size, &amp;prop, 0);</span><br><span class="line">cuMemAddressReserve((CUdeviceptr*)ptr, size, granularity, 0, 0);</span><br><span class="line">cuMemMap((CUdeviceptr)*ptr, size, 0, handle, 0);</span><br><span class="line">cu_mem_set_access_all(*ptr, size);  // 关键：设置所有 GPU 可访问</span><br></pre></td></tr></table></figure>
+
 <ul>
-<li>Fabric 方式：使用 cuMemExportToShareableHandle 导出 Fabric Handle</li>
-<li>传统方式：使用 cudaIpcGetMemHandle 导出 IPC Handle导出的句柄被存储在 MemHandle 结构体中，该结构体还记录了显存大小（size），这在打开句柄时需要用到。</li>
+<li><strong>传统 IPC 方式</strong>：直接使用 <code>cudaMalloc</code>，简单直接。</li>
 </ul>
-<ol start="3">
-<li>交换句柄</li>
-</ol>
-<p>在所有 ranks 完成本地分配和导出后，需要通过某种进程间通信方式交换句柄。DeepEP 利用 PyTorch Distributed 的 all_gather 操作收集所有 ranks 的句柄，这一步在 Python 层完成，然后将收集到的句柄列表（all_gathered_handles）传递给 Buffer::sync 方法。</p>
-<ol start="4">
-<li>打开远端句柄</li>
-</ol>
-<p>Buffer::sync 方法遍历收集到的所有句柄，对于每个远端 rank，调用 SharedMemoryAllocator::open_mem_handle 打开句柄：</p>
-<p>for (int i &#x3D; 0; i   num_nvl_ranks; ++i) {<br>    if (offset + i !&#x3D; rank) {  &#x2F;&#x2F; 跳过自己<br>        std::memcpy( ipc_handles[i], handle_str.c_str(), HANDLE_SIZE);<br>        shared_memory_allocator.open_mem_handle( buffer_ptrs[i],  ipc_handles[i]);<br>        barrier_signal_ptrs[i] &#x3D; &#x2F;* 计算 barrier 区域地址 *&#x2F;;<br>    }<br>}</p>
+<p>在 <code>Buffer</code> 构造函数中，每个 rank 分配的显存不仅包括数据缓冲区（<code>num_nvl_bytes</code>），还包括用于同步的 barrier 信号区域（<code>barrier_signal_bytes</code>）以及存储指针数组的区域：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">shared_memory_allocator.malloc(&amp;buffer_ptrs[nvl_rank],</span><br><span class="line">    num_nvl_bytes + barrier_signal_bytes + buffer_ptr_bytes + barrier_signal_ptr_bytes);</span><br></pre></td></tr></table></figure>
+
+<p>分配完成后，<code>buffer_ptrs[nvl_rank]</code> 指向本地显存的起始地址，<code>buffer_ptrs_gpu</code> 则指向显存中用于存储所有 ranks 指针数组的位置（GPU 侧地址）。</p>
+<p><strong>2. 导出显存句柄</strong></p>
+<p><code>SharedMemoryAllocator::get_mem_handle</code> 方法将本地显存指针转换为可序列化的句柄：</p>
 <ul>
-<li>Fabric 方式：使用 cuMemImportFromShareableHandle 导入句柄，然后同样通过预留地址空间、映射内存、设置访问权限的流程获取本地指针</li>
-<li>传统方式：直接调用 cudaIpcOpenMemHandle 获取指针打开句柄后，buffer_ptrs[i] 就指向了 rank i 的显存，即使 rank i 运行在不同的进程中。此时，buffer_ptrs 数组中既有本地显存指针（buffer_ptrs[nvl_rank]），也有所有远端显存指针。</li>
+<li><strong>Fabric 方式</strong>：使用 <code>cuMemExportToShareableHandle</code> 导出 Fabric Handle</li>
+<li><strong>传统方式</strong>：使用 <code>cudaIpcGetMemHandle</code> 导出 IPC Handle</li>
 </ul>
-<ol start="5">
-<li>传递指针到 GPU</li>
-</ol>
-<p>最后，buffer_ptrs 和 barrier_signal_ptrs 这两个 CPU 侧的指针数组被拷贝到 GPU 侧的预先分配的区域：</p>
-<p>cudaMemcpy(buffer_ptrs_gpu, buffer_ptrs, sizeof(void*) * NUM_MAX_NVL_PEERS, cudaMemcpyHostToDevice);<br>cudaMemcpy(barrier_signal_ptrs_gpu, barrier_signal_ptrs, sizeof(int*) * NUM_MAX_NVL_PEERS, cudaMemcpyHostToDevice);<br>这样，CUDA kernel 就可以通过索引访问任意 rank 的显存了，例如 buffer_ptrs_gpu[rank_id] 即可获取目标 rank 的显存地址。</p>
+<p>导出的句柄被存储在 <code>MemHandle</code> 结构体中，该结构体还记录了显存大小（<code>size</code>），这在打开句柄时需要用到。</p>
+<p><strong>3. 交换句柄</strong></p>
+<p>在所有 ranks 完成本地分配和导出后，需要通过某种进程间通信方式交换句柄。DeepEP 利用 PyTorch Distributed 的 <code>all_gather</code> 操作收集所有 ranks 的句柄，这一步在 Python 层完成，然后将收集到的句柄列表（<code>all_gathered_handles</code>）传递给 <code>Buffer::sync</code> 方法。</p>
+<p><strong>4. 打开远端句柄</strong></p>
+<p><code>Buffer::sync</code> 方法遍历收集到的所有句柄，对于每个远端 rank，调用 <code>SharedMemoryAllocator::open_mem_handle</code> 打开句柄：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">for (int i = 0; i &lt; num_nvl_ranks; ++i) &#123;</span><br><span class="line">    if (offset + i != rank) &#123;  // 跳过自己</span><br><span class="line">        std::memcpy(&amp;ipc_handles[i], handle_str.c_str(), HANDLE_SIZE);</span><br><span class="line">        shared_memory_allocator.open_mem_handle(&amp;buffer_ptrs[i], &amp;ipc_handles[i]);</span><br><span class="line">        barrier_signal_ptrs[i] = /* 计算 barrier 区域地址 */;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong>Fabric 方式</strong>：使用 <code>cuMemImportFromShareableHandle</code> 导入句柄，然后同样通过预留地址空间、映射内存、设置访问权限的流程获取本地指针</li>
+<li><strong>传统方式</strong>：直接调用 <code>cudaIpcOpenMemHandle</code> 获取指针</li>
+</ul>
+<p>打开句柄后，<code>buffer_ptrs[i]</code> 就指向了 rank i 的显存，即使 rank i 运行在不同的进程中。此时，<code>buffer_ptrs</code> 数组中既有本地显存指针（<code>buffer_ptrs[nvl_rank]</code>），也有所有远端显存指针。</p>
+<p><strong>5. 传递指针到 GPU</strong></p>
+<p>最后，<code>buffer_ptrs</code> 和 <code>barrier_signal_ptrs</code> 这两个 CPU 侧的指针数组被拷贝到 GPU 侧的预先分配的区域：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">cudaMemcpy(buffer_ptrs_gpu, buffer_ptrs, sizeof(void*) * NUM_MAX_NVL_PEERS, cudaMemcpyHostToDevice);</span><br><span class="line">cudaMemcpy(barrier_signal_ptrs_gpu, barrier_signal_ptrs, sizeof(int*) * NUM_MAX_NVL_PEERS, cudaMemcpyHostToDevice);</span><br></pre></td></tr></table></figure>
+
+<p>这样，CUDA kernel 就可以通过索引访问任意 rank 的显存了，例如 <code>buffer_ptrs_gpu[rank_id]</code> 即可获取目标 rank 的显存地址。</p>
+<hr>
 <p>至此，P2P 通信的基础设施搭建完成：每个 rank 都拥有指向所有 ranks 显存的指针数组，可以在 kernel 中直接读写远端显存，无需 CPU 参与。</p>
-<p>P2P 访问及内存序与同步语义为什么需要内存序</p>
+<h3 id="P2P-访问及内存序与同步语义"><a href="#P2P-访问及内存序与同步语义" class="headerlink" title="P2P 访问及内存序与同步语义"></a>P2P 访问及内存序与同步语义</h3><p><strong>为什么需要内存序</strong></p>
 <p>在 P2P 通信中，多个 GPU 并发地读写共享显存，如果没有合适的同步机制，会出现数据竞争和可见性问题。例如：</p>
 <ul>
-<li>可见性问题：GPU A 写入数据后，GPU B 可能无法立即看到更新（缓存在 L1&#x2F;L2 中）</li>
-<li>乱序问题：编译器或硬件可能重排内存操作，导致数据在不一致的状态下被读取</li>
-<li>原子性问题：多个 GPU 同时修改同一个变量，需要原子操作保证正确性CUDA 提供了内存序（Memory Order）语义来解决这些问题。内存序通过 PTX 指令的修饰符（如 .relaxed, .acquire, .release）和作用域（如 .sys, .gpu, .cta）来控制内存操作的可见性和顺序性。</li>
+<li><strong>可见性问题</strong>：GPU A 写入数据后，GPU B 可能无法立即看到更新（缓存在 L1&#x2F;L2 中）</li>
+<li><strong>乱序问题</strong>：编译器或硬件可能重排内存操作，导致数据在不一致的状态下被读取</li>
+<li><strong>原子性问题</strong>：多个 GPU 同时修改同一个变量，需要原子操作保证正确性</li>
 </ul>
-<p>内存序语义详解</p>
+<p>CUDA 提供了<strong>内存序（Memory Order）语义</strong>来解决这些问题。内存序通过 PTX 指令的修饰符（如 <code>.relaxed</code>, <code>.acquire</code>, <code>.release</code>）和作用域（如 <code>.sys</code>, <code>.gpu</code>, <code>.cta</code>）来控制内存操作的可见性和顺序性。</p>
+<p><strong>内存序语义详解</strong></p>
 <p>CUDA 的内存序语义主要包括以下几种：</p>
 <ul>
-<li><p>Relaxed（宽松）：保证操作的原子性和最终可见性，但不保证与其他内存操作的顺序关系。用于不需要严格顺序的场景，开销最小。</p>
-</li>
-<li><p>Acquire（获取）：读操作完成后，确保后续的所有内存读写都能看到该读操作之前的所有写入。常用于 Consumer 读取 Producer 发布的数据。</p>
-</li>
-<li><p>Release（释放）：写操作完成前，确保之前的所有内存读写都已完成且可见。常用于 Producer 发布数据给 Consumer。</p>
-</li>
-<li><p>Acquire-Release 配对：Producer 使用 Release 写入，Consumer 使用 Acquire 读取，形成同步点，保证 Producer 写入的所有数据对 Consumer 可见。作用域（Scope）同样重要：</p>
-</li>
-<li><p>.sys（系统级）：保证所有 GPU 和 CPU 都能看到操作，用于跨 GPU 的 P2P 通信</p>
-</li>
-<li><p>.gpu（GPU 级）：仅保证同一 GPU 内的所有线程可见</p>
-</li>
-<li><p>.cta（CTA 级）：仅保证同一 Thread Block 内的线程可见对于 P2P 通信，必须使用 .sys 作用域，因为数据需要在不同 GPU 之间可见。</p>
-</li>
+<li><strong>Relaxed（宽松）</strong>：保证操作的原子性和最终可见性，但不保证与其他内存操作的顺序关系。用于不需要严格顺序的场景，开销最小。</li>
+<li><strong>Acquire（获取）</strong>：读操作完成后，确保后续的所有内存读写都能看到该读操作之前的所有写入。常用于 Consumer 读取 Producer 发布的数据。</li>
+<li><strong>Release（释放）</strong>：写操作完成前，确保之前的所有内存读写都已完成且可见。常用于 Producer 发布数据给 Consumer。</li>
+<li><strong>Acquire-Release 配对</strong>：Producer 使用 Release 写入，Consumer 使用 Acquire 读取，形成同步点，保证 Producer 写入的所有数据对 Consumer 可见。</li>
 </ul>
-<p>DeepEP 中的内存访问指令</p>
-<p>DeepEP 在 csrc&#x2F;kernels&#x2F;utils.cuh 中封装了各种 PTX 内存访问指令，针对不同的使用场景进行了优化。这些指令可以分为以下几类：</p>
-<ol>
-<li>内存屏障（Memory Fence）</li>
-</ol>
+<p>**作用域（Scope）**同样重要：</p>
+<ul>
+<li><strong><code>.sys</code>（系统级）</strong>：保证所有 GPU 和 CPU 都能看到操作，用于跨 GPU 的 P2P 通信</li>
+<li><strong><code>.gpu</code>（GPU 级）</strong>：仅保证同一 GPU 内的所有线程可见</li>
+<li><strong><code>.cta</code>（CTA 级）</strong>：仅保证同一 Thread Block 内的线程可见</li>
+</ul>
+<p>对于 P2P 通信，必须使用 <strong><code>.sys</code> 作用域</strong>，因为数据需要在不同 GPU 之间可见。</p>
+<hr>
+<p><strong>DeepEP 中的内存访问指令</strong></p>
+<p>DeepEP 在 <code>csrc/kernels/utils.cuh</code> 中封装了各种 PTX 内存访问指令，针对不同的使用场景进行了优化。这些指令可以分为以下几类：</p>
+<p><strong>1. 内存屏障（Memory Fence）</strong></p>
 <p>内存屏障用于强制之前的内存操作完成，确保可见性。DeepEP 提供了三种粒度的屏障：</p>
-<p><strong>device</strong> <strong>forceinline</strong> void memory_fence() {<br>    asm volatile(“fence.acq_rel.sys;” ::: “memory”);  &#x2F;&#x2F; 系统级，跨 GPU<br>}</p>
-<p><strong>device</strong> <strong>forceinline</strong> void memory_fence_gpu() {<br>    asm volatile(“fence.acq_rel.gpu;” ::: “memory”);  &#x2F;&#x2F; GPU 级<br>}</p>
-<p><strong>device</strong> <strong>forceinline</strong> void memory_fence_cta() {<br>    asm volatile(“fence.acq_rel.cta;” ::: “memory”);  &#x2F;&#x2F; Block 级<br>}<br>fence.acq_rel.sys 是最强的屏障，保证之前的所有写入对系统中所有 GPU 可见，之后的所有读取能看到之前的写入。在 P2P 通信的关键同步点使用。</p>
-<ol start="2">
-<li>Relaxed 和 Release 写入</li>
-</ol>
-<p>Relaxed 写入保证可见性，但不保证顺序；Release 写入保证之前的所有操作都已完成：</p>
-<p>&#x2F;&#x2F; Relaxed：仅保证写入最终可见，不保证顺序<br><strong>device</strong> <strong>forceinline</strong> void st_relaxed_sys_global(const int* ptr, int val) {<br>    asm volatile(“st.relaxed.sys.global.s32 [%0], %1;” ::”l”(ptr), “r”(val) : “memory”);<br>}</p>
-<p>&#x2F;&#x2F; Release：保证之前的写入都已完成且可见<br><strong>device</strong> <strong>forceinline</strong> void st_release_sys_global(const int* ptr, int val) {<br>    asm volatile(“st.release.sys.global.s32 [%0], %1;” ::”l”(ptr), “r”(val) : “memory”);<br>}<br>在 DeepEP 中：</p>
-<ul>
-<li>Relaxed 用于更新 Ring Buffer 的 head 指针（Consumer → Producer 通知），只需通知 Producer 有空闲槽位，不需要保证数据顺序</li>
-<li>Release 用于更新 Ring Buffer 的 tail 指针（Producer → Consumer 通知），需要保证之前写入的数据对 Consumer 可见3. Acquire 读取</li>
-</ul>
-<p>Acquire 读取保证后续的所有操作都能看到该读取之前的写入：</p>
-<p>&#x2F;&#x2F; Acquire：保证后续操作能看到之前的写入<br><strong>device</strong> <strong>forceinline</strong> int ld_acquire_sys_global(const int* ptr) {<br>    int ret;<br>    asm volatile(“ld.acquire.sys.global.s32 %0, [%1];” : “&#x3D;r”(ret) : “l”(ptr));<br>    return ret;<br>}<br>在 DeepEP 中，Consumer 使用 ld_acquire_sys_global 读取 tail 指针，确保后续读取 Ring Buffer 数据时，Producer 写入的所有数据都已可见。</p>
-<ol start="4">
-<li>Volatile 读取</li>
-</ol>
-<p>Volatile 读取强制直接从内存读取，绕过缓存，保证读到最新值：</p>
-<p><strong>device</strong> <strong>forceinline</strong> int ld_volatile_global(const int* ptr) {<br>    int ret;<br>    asm volatile(“ld.volatile.global.s32 %0, [%1];” : “&#x3D;r”(ret) : “l”(ptr));<br>    return ret;<br>}<br>在 DeepEP 中，用于轮询 Ring Buffer 的 head&#x2F;tail 指针，确保每次都读到最新值而不是缓存值。</p>
-<ol start="5">
-<li>Non-Coherent Load 和 No-Allocate Store</li>
-</ol>
-<p>这两种指令用于优化缓存行为，避免缓存污染：</p>
-<p>&#x2F;&#x2F; Non-Coherent Load：不分配 L1 Cache，直接从 L2&#x2F;Global Memory 读取<br>template<br><strong>device</strong> <strong>forceinline</strong> int4 ld_nc_global(const int4* ptr) {<br>    int4 ret;<br>    asm volatile(“ld.global.nc.L1::no_allocate.L2::256B.v4.s32 {%0, %1, %2, %3}, [%4];”<br>                 : “&#x3D;r”(ret.x), “&#x3D;r”(ret.y), “&#x3D;r”(ret.z), “&#x3D;r”(ret.w) : “l”(ptr));<br>    return ret;<br>}</p>
-<p>&#x2F;&#x2F; No-Allocate Store：不分配 L1 Cache，直接写入 L2&#x2F;Global Memory<br>template<br><strong>device</strong> <strong>forceinline</strong> void st_na_global(const int4* ptr, const int4  value) {<br>    asm volatile(“st.global.L1::no_allocate.v4.s32 [%0], {%1, %2, %3, %4};”<br>                 ::”l”(ptr), “r”(value.x), “r”(value.y), “r”(value.z), “r”(value.w));<br>}<br>在 DeepEP 中：</p>
-<ul>
-<li>ld_nc_global 用于从 Ring Buffer 读取数据：Ring Buffer 的数据通常只读取一次，不需要缓存</li>
-<li>st_na_global 用于向 Ring Buffer 写入数据：Ring Buffer 的数据由远端 GPU 读取，本地不需要缓存跨 GPU 同步机制</li>
-</ul>
-<p>除了单次的内存操作，DeepEP 还实现了跨 GPU 的 Block 级同步机制。</p>
-<p>Barrier Block：P2P Atomic 同步</p>
-<p>barrier_block 函数使用 P2P 原子操作实现了多个 GPU 之间的 barrier 同步：</p>
-<p>template  int kNumRanks, bool kSyncOnly &#x3D; false<br><strong>forceinline</strong> <strong>device</strong> void barrier_block(int barrier_signal_ptrs, int rank) {<br>    &#x2F;&#x2F; 1. 确保之前的内存操作可见<br>    if constexpr (not kSyncOnly) {<br>        memory_fence();      &#x2F;&#x2F; 系统级屏障<br>        __syncthreads();     &#x2F;&#x2F; Block 内同步<br>    }</p>
-<pre><code>// 2. 原子操作：加自己的计数，减其他 ranks 的计数
-if (thread_id   kNumRanks) {
-    atomicAdd_system(barrier_signal_ptrs[rank] + thread_id, FINISHED_SUM_TAG);
-    atomicSub_system(barrier_signal_ptrs[thread_id] + rank, FINISHED_SUM_TAG);
-}
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">__device__ __forceinline__ void memory_fence() &#123;</span><br><span class="line">    asm volatile(&quot;fence.acq_rel.sys;&quot; ::: &quot;memory&quot;);  // 系统级，跨 GPU</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">__device__ __forceinline__ void memory_fence_gpu() &#123;</span><br><span class="line">    asm volatile(&quot;fence.acq_rel.gpu;&quot; ::: &quot;memory&quot;);  // GPU 级</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">__device__ __forceinline__ void memory_fence_cta() &#123;</span><br><span class="line">    asm volatile(&quot;fence.acq_rel.cta;&quot; ::: &quot;memory&quot;);  // Block 级</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
-// 3. 轮询等待：所有计数器归零
-while (true) {
-    auto value = thread_id   kNumRanks ? ld_volatile_global(barrier_signal_ptrs[rank] + thread_id) : 0;
-    if (__all_sync(0xffffffff, value  = 0))  // 所有 warps 都满足条件
-        break;
-}
-__syncthreads();
-</code></pre>
-<p>}<br>工作原理：</p>
+<p><code>fence.acq_rel.sys</code> 是最强的屏障，保证之前的所有写入对系统中所有 GPU 可见，之后的所有读取能看到之前的写入。在 P2P 通信的关键同步点使用。</p>
+<p><strong>2. Relaxed 和 Release 写入</strong></p>
+<p>Relaxed 写入保证可见性，但不保证顺序；Release 写入保证之前的所有操作都已完成：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">// Relaxed：仅保证写入最终可见，不保证顺序</span><br><span class="line">__device__ __forceinline__ void st_relaxed_sys_global(const int* ptr, int val) &#123;</span><br><span class="line">    asm volatile(&quot;st.relaxed.sys.global.s32 [%0], %1;&quot; ::&quot;l&quot;(ptr), &quot;r&quot;(val) : &quot;memory&quot;);</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">// Release：保证之前的写入都已完成且可见</span><br><span class="line">__device__ __forceinline__ void st_release_sys_global(const int* ptr, int val) &#123;</span><br><span class="line">    asm volatile(&quot;st.release.sys.global.s32 [%0], %1;&quot; ::&quot;l&quot;(ptr), &quot;r&quot;(val) : &quot;memory&quot;);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>在 DeepEP 中：</p>
 <ul>
-<li>发送信号：每个 rank 使用原子加操作给自己的计数器加上标记，同时使用原子减操作减去其他 ranks 的计数器</li>
-<li>等待完成：轮询自己的计数器，直到所有位置的计数器都  &#x3D; 0（所有 ranks 都减过自己的计数器）</li>
-<li>同步保证：使用 memory_fence 和 __syncthreads 确保之前的操作对其他 GPU 可见这种机制比 CUDA 的 Grid Sync 更灵活，允许只同步部分 ranks，且不需要 Cooperative Launch 的额外限制。</li>
+<li><strong>Relaxed</strong> 用于更新 Ring Buffer 的 <code>head</code> 指针（Consumer → Producer 通知），只需通知 Producer 有空闲槽位，不需要保证数据顺序</li>
+<li><strong>Release</strong> 用于更新 Ring Buffer 的 <code>tail</code> 指针（Producer → Consumer 通知），需要保证之前写入的数据对 Consumer 可见</li>
 </ul>
-<p>Acquire-Release 锁机制</p>
-<p>DeepEP 还实现了基于 Acquire-Release 语义的锁，用于 Block 内的互斥访问：</p>
-<p><strong>forceinline</strong> <strong>device</strong> void acquire_lock(int* mutex) {<br>    &#x2F;&#x2F; 使用 acquire 语义的 CAS，保证后续操作能看到锁内的修改<br>    while (atomic_cas_cta_acquire(mutex, 0, 1) !&#x3D; 0)<br>        ;<br>}</p>
-<p><strong>forceinline</strong> <strong>device</strong> void release_lock(int* mutex) {<br>    &#x2F;&#x2F; 使用 release 语义的 exchange，保证锁内的修改对其他线程可见<br>    atomic_exch_cta_release(mutex, 0);<br>}<br>这种锁使用了正确的内存序语义，确保临界区内的操作不会被重排到锁外，且对其他线程正确可见。</p>
-<p>总结：P2P 通信的同步策略</p>
-<p>在 DeepEP 的 P2P 通信中，内存序和同步语义的使用策略如下：</p>
+<p><strong>3. Acquire 读取</strong></p>
+<p>Acquire 读取保证后续的所有操作都能看到该读取之前的写入：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">// Acquire：保证后续操作能看到之前的写入</span><br><span class="line">__device__ __forceinline__ int ld_acquire_sys_global(const int* ptr) &#123;</span><br><span class="line">    int ret;</span><br><span class="line">    asm volatile(&quot;ld.acquire.sys.global.s32 %0, [%1];&quot; : &quot;=r&quot;(ret) : &quot;l&quot;(ptr));</span><br><span class="line">    return ret;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>在 DeepEP 中，Consumer 使用 <code>ld_acquire_sys_global</code> 读取 <code>tail</code> 指针，确保后续读取 Ring Buffer 数据时，Producer 写入的所有数据都已可见。</p>
+<p><strong>4. Volatile 读取</strong></p>
+<p>Volatile 读取强制直接从内存读取，绕过缓存，保证读到最新值：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">__device__ __forceinline__ int ld_volatile_global(const int* ptr) &#123;</span><br><span class="line">    int ret;</span><br><span class="line">    asm volatile(&quot;ld.volatile.global.s32 %0, [%1];&quot; : &quot;=r&quot;(ret) : &quot;l&quot;(ptr));</span><br><span class="line">    return ret;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>在 DeepEP 中，用于轮询 Ring Buffer 的 <code>head</code>&#x2F;<code>tail</code> 指针，确保每次都读到最新值而不是缓存值。</p>
+<p><strong>5. Non-Coherent Load 和 No-Allocate Store</strong></p>
+<p>这两种指令用于优化缓存行为，避免缓存污染：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">// Non-Coherent Load：不分配 L1 Cache，直接从 L2/Global Memory 读取</span><br><span class="line">template &lt;&gt;</span><br><span class="line">__device__ __forceinline__ int4 ld_nc_global(const int4* ptr) &#123;</span><br><span class="line">    int4 ret;</span><br><span class="line">    asm volatile(&quot;ld.global.nc.L1::no_allocate.L2::256B.v4.s32 &#123;%0, %1, %2, %3&#125;, [%4];&quot;</span><br><span class="line">                 : &quot;=r&quot;(ret.x), &quot;=r&quot;(ret.y), &quot;=r&quot;(ret.z), &quot;=r&quot;(ret.w) : &quot;l&quot;(ptr));</span><br><span class="line">    return ret;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">// No-Allocate Store：不分配 L1 Cache，直接写入 L2/Global Memory</span><br><span class="line">template &lt;&gt;</span><br><span class="line">__device__ __forceinline__ void st_na_global(const int4* ptr, const int4&amp; value) &#123;</span><br><span class="line">    asm volatile(&quot;st.global.L1::no_allocate.v4.s32 [%0], &#123;%1, %2, %3, %4&#125;;&quot;</span><br><span class="line">                 ::&quot;l&quot;(ptr), &quot;r&quot;(value.x), &quot;r&quot;(value.y), &quot;r&quot;(value.z), &quot;r&quot;(value.w));</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>在 DeepEP 中：</p>
 <ul>
-<li><p>Ring Buffer 的 Producer-Consumer 模式：</p>
-</li>
-<li><p>Producer 写入数据后，使用 st_release_sys_global 更新 tail（保证数据可见）</p>
-</li>
-<li><p>Consumer 使用 ld_acquire_sys_global 读取 tail（保证后续读取能看到数据）</p>
-</li>
-<li><p>Consumer 读取数据后，使用 st_relaxed_sys_global 更新 head（只需通知，不需保证顺序）</p>
-</li>
-<li><p>轮询等待：</p>
-</li>
-<li><p>使用 ld_volatile_global 轮询 head&#x2F;tail 指针（确保读到最新值）</p>
-</li>
-<li><p>数据拷贝：</p>
-</li>
-<li><p>使用 ld_nc_global 和 st_na_global（避免缓存污染）</p>
-</li>
-<li><p>跨 GPU 同步：</p>
-</li>
-<li><p>使用 barrier_block 的原子操作机制（灵活且高效）</p>
-</li>
+<li><strong><code>ld_nc_global</code></strong> 用于从 Ring Buffer 读取数据：Ring Buffer 的数据通常只读取一次，不需要缓存</li>
+<li><strong><code>st_na_global</code></strong> 用于向 Ring Buffer 写入数据：Ring Buffer 的数据由远端 GPU 读取，本地不需要缓存</li>
+</ul>
+<hr>
+<p><strong>跨 GPU 同步机制</strong></p>
+<p>除了单次的内存操作，DeepEP 还实现了跨 GPU 的 Block 级同步机制。</p>
+<p><strong>Barrier Block：P2P Atomic 同步</strong></p>
+<p><code>barrier_block</code> 函数使用 P2P 原子操作实现了多个 GPU 之间的 barrier 同步：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><span class="line">template &lt;int kNumRanks, bool kSyncOnly = false&gt;</span><br><span class="line">__forceinline__ __device__ void barrier_block(int** barrier_signal_ptrs, int rank) &#123;</span><br><span class="line">    // 1. 确保之前的内存操作可见</span><br><span class="line">    if constexpr (not kSyncOnly) &#123;</span><br><span class="line">        memory_fence();      // 系统级屏障</span><br><span class="line">        __syncthreads();     // Block 内同步</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    // 2. 原子操作：加自己的计数，减其他 ranks 的计数</span><br><span class="line">    if (thread_id &lt; kNumRanks) &#123;</span><br><span class="line">        atomicAdd_system(barrier_signal_ptrs[rank] + thread_id, FINISHED_SUM_TAG);</span><br><span class="line">        atomicSub_system(barrier_signal_ptrs[thread_id] + rank, FINISHED_SUM_TAG);</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    // 3. 轮询等待：所有计数器归零</span><br><span class="line">    while (true) &#123;</span><br><span class="line">        auto value = thread_id &lt; kNumRanks ? ld_volatile_global(barrier_signal_ptrs[rank] + thread_id) : 0;</span><br><span class="line">        if (__all_sync(0xffffffff, value &lt;= 0))  // 所有 warps 都满足条件</span><br><span class="line">            break;</span><br><span class="line">    &#125;</span><br><span class="line">    __syncthreads();</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>工作原理：</p>
+<ol>
+<li><strong>发送信号</strong>：每个 rank 使用原子加操作给自己的计数器加上标记，同时使用原子减操作减去其他 ranks 的计数器</li>
+<li><strong>等待完成</strong>：轮询自己的计数器，直到所有位置的计数器都 <code>&lt;= 0</code>（所有 ranks 都减过自己的计数器）</li>
+<li><strong>同步保证</strong>：使用 <code>memory_fence</code> 和 <code>__syncthreads</code> 确保之前的操作对其他 GPU 可见</li>
+</ol>
+<p>这种机制比 CUDA 的 Grid Sync 更灵活，允许只同步部分 ranks，且不需要 Cooperative Launch 的额外限制。</p>
+<p><strong><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=269526426&content_type=Article&match_order=1&q=Acquire-Release+%E9%94%81%E6%9C%BA%E5%88%B6&zhida_source=entity">Acquire-Release 锁机制</a></strong></p>
+<p>DeepEP 还实现了基于 Acquire-Release 语义的锁，用于 Block 内的互斥访问：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">__forceinline__ __device__ void acquire_lock(int* mutex) &#123;</span><br><span class="line">    // 使用 acquire 语义的 CAS，保证后续操作能看到锁内的修改</span><br><span class="line">    while (atomic_cas_cta_acquire(mutex, 0, 1) != 0)</span><br><span class="line">        ;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">__forceinline__ __device__ void release_lock(int* mutex) &#123;</span><br><span class="line">    // 使用 release 语义的 exchange，保证锁内的修改对其他线程可见</span><br><span class="line">    atomic_exch_cta_release(mutex, 0);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这种锁使用了正确的内存序语义，确保临界区内的操作不会被重排到锁外，且对其他线程正确可见。</p>
+<hr>
+<p><strong>总结：P2P 通信的同步策略</strong></p>
+<p>在 DeepEP 的 P2P 通信中，内存序和同步语义的使用策略如下：</p>
+<ol>
+<li><strong>Ring Buffer 的 Producer-Consumer 模式</strong>：</li>
+</ol>
+<ul>
+<li>Producer 写入数据后，使用 <code>st_release_sys_global</code> 更新 <code>tail</code>（保证数据可见）</li>
+<li>Consumer 使用 <code>ld_acquire_sys_global</code> 读取 <code>tail</code>（保证后续读取能看到数据）</li>
+<li>Consumer 读取数据后，使用 <code>st_relaxed_sys_global</code> 更新 <code>head</code>（只需通知，不需保证顺序）</li>
+</ul>
+<ol>
+<li><strong>轮询等待</strong>：</li>
+</ol>
+<ul>
+<li>使用 <code>ld_volatile_global</code> 轮询 <code>head</code>&#x2F;<code>tail</code> 指针（确保读到最新值）</li>
+</ul>
+<ol>
+<li><strong>数据拷贝</strong>：</li>
+</ol>
+<ul>
+<li>使用 <code>ld_nc_global</code> 和 <code>st_na_global</code>（避免缓存污染）</li>
+</ul>
+<ol>
+<li><strong>跨 GPU 同步</strong>：</li>
+</ol>
+<ul>
+<li>使用 <code>barrier_block</code> 的原子操作机制（灵活且高效）</li>
 </ul>
 <p>通过这些精心设计的内存序和同步机制，DeepEP 实现了高效、正确的跨 GPU P2P 通信，为后续的 Dispatch 和 Combine 操作奠定了基础。</p>
-<p>DeepEP Intranode 实现DeepEP通信的顶层设计MoE 通信的两阶段流程</p>
+<h2 id="DeepEP-Intranode-实现"><a href="#DeepEP-Intranode-实现" class="headerlink" title="DeepEP Intranode 实现"></a>DeepEP Intranode 实现</h2><h3 id="DeepEP通信的顶层设计"><a href="#DeepEP通信的顶层设计" class="headerlink" title="DeepEP通信的顶层设计"></a>DeepEP通信的顶层设计</h3><p><strong>MoE 通信的两阶段流程</strong></p>
 <p>DeepEP 为 Mixture-of-Experts (MoE) 模型设计了高效的通信方案，整个通信过程分为两个阶段：</p>
-<ul>
-<li>Dispatch（分发）：根据每个 token 选择的 experts，将 tokens 从各自的 rank 分发到对应 expert 所在的 rank</li>
-<li>Combine（归约）：expert 计算完成后，将输出结果归约回 token 原本所在的 rank这种设计的核心挑战是动态形状：每个 token 可能选择不同的 experts（通过 Top-K 路由），导致每个 rank 要发送和接收的 token 数量都是动态的，无法提前确定。DeepEP 通过精心设计的元数据交换和 Ring Buffer 通信机制解决了这一问题。</li>
-</ul>
+<ol>
+<li><strong>Dispatch（分发）</strong>：根据每个 token 选择的 experts，将 tokens 从各自的 rank 分发到对应 expert 所在的 rank</li>
+<li><strong>Combine（归约）</strong>：expert 计算完成后，将输出结果归约回 token 原本所在的 rank</li>
+</ol>
+<p>这种设计的核心挑战是<strong>动态形状</strong>：每个 token 可能选择不同的 experts（通过 Top-K 路由），导致每个 rank 要发送和接收的 token 数量都是动态的，无法提前确定。DeepEP 通过精心设计的元数据交换和 Ring Buffer 通信机制解决了这一问题。</p>
 <p>完整的通信流程如下：</p>
-<p>Dispatch 阶段                              Combine 阶段</p>
-<p>Rank 0: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]<br>Rank 1: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]<br>Rank 2: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]<br>Rank 3: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]<br>           ↓             ↓                 ↓                  |                   ↓<br>    选择 experts    计算通信布局      All-to-All 通信      Expert 计算         反向 All-to-All<br>关键 API 详解</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">Dispatch 阶段                              Combine 阶段</span><br><span class="line"></span><br><span class="line">Rank 0: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]</span><br><span class="line">Rank 1: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]</span><br><span class="line">Rank 2: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]</span><br><span class="line">Rank 3: [tokens]  ──→  get_layout  ──→  dispatch  ──→  [expert outputs]  ──→  combine  ──→  [results]</span><br><span class="line">           ↓             ↓                 ↓                  |                   ↓</span><br><span class="line">    选择 experts    计算通信布局      All-to-All 通信      Expert 计算         反向 All-to-All</span><br></pre></td></tr></table></figure>
+
+<hr>
+<p><strong>关键 API 详解</strong></p>
 <p>DeepEP 提供了简洁的 Python API，隐藏了底层的复杂性。以下是核心 API 及其作用：</p>
-<ol>
-<li>buffer.get_dispatch_layout(topk_idx, num_experts)</li>
-</ol>
+<p><strong>1. <code>buffer.get_dispatch_layout(topk_idx, num_experts)</code></strong></p>
 <p>这是可选的预计算步骤，用于提前计算通信布局信息。</p>
-<p>输入：</p>
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>topk_idx: [num_tokens, num_topk] 张量，每个 token 选择的 expert IDs（可能包含 -1 表示未选择）</p>
-</li>
-<li><p>num_experts: expert 总数输出：</p>
-</li>
-<li><p>num_tokens_per_rank: [num_ranks] 张量，本地 rank 向各个 rank（包括自己）发送的 token 数量</p>
-</li>
-<li><p>num_tokens_per_expert: [num_experts] 张量，各个 expert 将接收到的 token 总数（全局统计）</p>
-</li>
-<li><p>is_token_in_rank: [num_tokens, num_ranks] 布尔张量，本地的各个 token 是否需要发送到各个 rank作用：这个 API 会在 GPU 上并行计算每个 token 的目标 rank（根据 expert 分配），统计出通信所需的元数据。这些元数据可以在后续的 dispatch 和 combine 中复用，避免重复计算。在推理场景中，如果输入的 token 数量和 expert 选择模式相对固定，可以将这些布局信息缓存，进一步提升性能。</p>
-</li>
+<li><code>topk_idx</code>: <code>[num_tokens, num_topk]</code> 张量，每个 token 选择的 expert IDs（可能包含 <code>-1</code> 表示未选择）</li>
+<li><code>num_experts</code>: expert 总数</li>
 </ul>
-<ol start="2">
-<li>buffer.dispatch(x, topk_idx, topk_weights, …)</li>
-</ol>
+<p><strong>输出</strong>：</p>
+<ul>
+<li><code>num_tokens_per_rank</code>: <code>[num_ranks]</code> 张量，<strong>本地 rank</strong> 向各个 rank（包括自己）发送的 token 数量</li>
+<li><code>num_tokens_per_expert</code>: <code>[num_experts]</code> 张量，各个 expert 将接收到的 token 总数（全局统计）</li>
+<li><code>is_token_in_rank</code>: <code>[num_tokens, num_ranks]</code> 布尔张量，<strong>本地的</strong>各个 token 是否需要发送到各个 rank</li>
+</ul>
+<p><strong>作用</strong>：这个 API 会在 GPU 上并行计算每个 token 的目标 rank（根据 expert 分配），统计出通信所需的元数据。这些元数据可以在后续的 <code>dispatch</code> 和 <code>combine</code> 中复用，避免重复计算。在推理场景中，如果输入的 token 数量和 expert 选择模式相对固定，可以将这些布局信息缓存，进一步提升性能。</p>
+<p><strong>2. <code>buffer.dispatch(x, topk_idx, topk_weights, ...)</code></strong></p>
 <p>执行 Dispatch 操作，将 tokens 分发到对应的 ranks。</p>
-<p>输入：</p>
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>x: [num_tokens, hidden] 张量，本地的 token embeddings</p>
-</li>
-<li><p>topk_idx: [num_tokens, num_topk] 张量，每个 token 选择的 expert IDs</p>
-</li>
-<li><p>topk_weights: [num_tokens, num_topk] 张量，每个 token 对应 expert 的权重</p>
-</li>
-<li><p>handle（可选）: 如果提供，表示使用缓存模式，跳过布局计算和 CPU 同步</p>
-</li>
-<li><p>num_worst_tokens（可选）: 预分配最坏情况的输出大小，实现 CUDA Graph 兼容输出：</p>
-</li>
-<li><p>recv_x: [num_recv_tokens, hidden] 张量，从所有 ranks（包括本地）接收到的 tokens（根据 expert 分配，本地 rank 负责处理的 tokens）</p>
-</li>
-<li><p>recv_topk_idx: [num_recv_tokens, num_topk] 张量，接收到的 tokens 对应的 expert IDs</p>
-</li>
-<li><p>recv_topk_weights: [num_recv_tokens, num_topk] 张量，接收到的 tokens 对应的权重</p>
-</li>
-<li><p>handle: 通信句柄，包含布局信息和反向路由元数据，可传递给 combine 使用</p>
-</li>
-<li><p>event: CUDA Event，用于异步同步底层实现：dispatch 内部会调用 C++ 的 runtime.intranode_dispatch 方法，该方法会进一步调用两个关键的 CUDA kernel：</p>
-</li>
-<li><p>notify_dispatch kernel：在所有 ranks 之间通过 P2P atomic 操作交换元数据（本地 rank 向各个 rank 发送的 token 数量），计算前缀和矩阵（确定每个 rank 在最终输出中的写入位置），并将本地 rank 将接收到的总 token 数写入 CPU-GPU 共享的 mapped memory。CPU 通过 busy-loop 等待这个值，然后动态分配输出张量。</p>
-</li>
-<li><p>dispatch kernel：实际的数据传输 kernel。Sender blocks 将本地需要发送给各个 ranks 的 tokens 通过 P2P 写入对应 remote rank 的 Ring Buffer；Receiver blocks 从各个 remote ranks 的 Ring Buffer 读取发送给本地的数据，并写入最终的输出张量 recv_x。3. buffer.combine(x, handle, topk_weights, bias, …)</p>
-</li>
+<li><code>x</code>: <code>[num_tokens, hidden]</code> 张量，本地的 token embeddings</li>
+<li><code>topk_idx</code>: <code>[num_tokens, num_topk]</code> 张量，每个 token 选择的 expert IDs</li>
+<li><code>topk_weights</code>: <code>[num_tokens, num_topk]</code> 张量，每个 token 对应 expert 的权重</li>
+<li><code>handle</code>（可选）: 如果提供，表示使用缓存模式，跳过布局计算和 CPU 同步</li>
+<li><code>num_worst_tokens</code>（可选）: 预分配最坏情况的输出大小，实现 CUDA Graph 兼容</li>
 </ul>
+<p><strong>输出</strong>：</p>
+<ul>
+<li><code>recv_x</code>: <code>[num_recv_tokens, hidden]</code> 张量，从<strong>所有 ranks</strong>（包括本地）接收到的 tokens（根据 expert 分配，本地 rank 负责处理的 tokens）</li>
+<li><code>recv_topk_idx</code>: <code>[num_recv_tokens, num_topk]</code> 张量，接收到的 tokens 对应的 expert IDs</li>
+<li><code>recv_topk_weights</code>: <code>[num_recv_tokens, num_topk]</code> 张量，接收到的 tokens 对应的权重</li>
+<li><code>handle</code>: 通信句柄，包含布局信息和反向路由元数据，可传递给 <code>combine</code> 使用</li>
+<li><code>event</code>: CUDA Event，用于异步同步</li>
+</ul>
+<p><strong>底层实现</strong>：<code>dispatch</code> 内部会调用 C++ 的 <code>runtime.intranode_dispatch</code> 方法，该方法会进一步调用两个关键的 CUDA kernel：</p>
+<ul>
+<li><strong><code>notify_dispatch</code> kernel</strong>：在所有 ranks 之间通过 P2P atomic 操作交换元数据（<strong>本地 rank 向各个 rank 发送的 token 数量</strong>），计算前缀和矩阵（确定每个 rank 在最终输出中的写入位置），并将<strong>本地 rank 将接收到的总 token 数</strong>写入 CPU-GPU 共享的 mapped memory。CPU 通过 busy-loop 等待这个值，然后动态分配输出张量。</li>
+<li><strong><code>dispatch</code> kernel</strong>：实际的数据传输 kernel。Sender blocks 将<strong>本地需要发送给各个 ranks</strong> 的 tokens 通过 P2P 写入对应 <strong>remote rank</strong> 的 Ring Buffer；Receiver blocks 从<strong>各个 remote ranks</strong> 的 Ring Buffer 读取发送给本地的数据，并写入最终的输出张量 <code>recv_x</code>。</li>
+</ul>
+<p><strong>3. <code>buffer.combine(x, handle, topk_weights, bias, ...)</code></strong></p>
 <p>执行 Combine 操作，将 expert 的输出归约回原始 token 的 rank。</p>
-<p>输入：</p>
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>x: [num_recv_tokens, hidden] 张量，expert 计算后的输出（来自 dispatch 的 recv_x）</p>
-</li>
-<li><p>handle: 必须，从 dispatch 返回的通信句柄，包含反向路由信息</p>
-</li>
-<li><p>topk_weights: [num_recv_tokens, num_topk] 张量，expert 权重</p>
-</li>
-<li><p>bias（可选）: [num_tokens, hidden] 张量，可选的偏置项（1 个或 2 个）输出：</p>
-</li>
-<li><p>recv_x: [num_tokens, hidden] 张量，归约后的结果，恢复到原始 token 数量</p>
-</li>
-<li><p>recv_topk_weights: [num_tokens, num_topk] 张量，归约后的权重底层实现：combine 内部调用 C++ 的 runtime.intranode_combine 方法，进而调用：</p>
-</li>
-<li><p>cached_notify_combine kernel：在 combine 开始前，重置 Ring Buffer 的 head&#x2F;tail 指针，并执行跨 GPU 的 barrier 同步，确保所有 ranks 准备就绪。</p>
-</li>
-<li><p>combine kernel：与 dispatch 类似的结构，但功能相反。Sender blocks 根据 handle 中的 src_idx（记录了每个 token 的原始位置）将 expert 计算后的输出发送回原始 token 所在的 rank；Receiver blocks 从多个 ranks 接收同一个 token 的多个 expert 输出（因为一个 token 可能选择了多个 experts 分布在不同 ranks），在 float 精度下归约（加权求和），同时可选地加上 bias。4. Handle 机制：缓存与复用</p>
-</li>
+<li><code>x</code>: <code>[num_recv_tokens, hidden]</code> 张量，expert 计算后的输出（来自 <code>dispatch</code> 的 <code>recv_x</code>）</li>
+<li><code>handle</code>: <strong>必须</strong>，从 <code>dispatch</code> 返回的通信句柄，包含反向路由信息</li>
+<li><code>topk_weights</code>: <code>[num_recv_tokens, num_topk]</code> 张量，expert 权重</li>
+<li><code>bias</code>（可选）: <code>[num_tokens, hidden]</code> 张量，可选的偏置项（1 个或 2 个）</li>
 </ul>
-<p>dispatch 返回的 handle 包含了关键的通信元数据：</p>
+<p><strong>输出</strong>：</p>
 <ul>
-<li>rank_prefix_matrix: [num_ranks, num_ranks] 前缀和矩阵，[i, j] 表示 rank j 接收到的前 i 个 ranks 发送的累计 token 数量（用于确定写入位置）</li>
-<li>channel_prefix_matrix: [num_ranks, num_channels] 通道前缀和矩阵，用于在各个通道间均衡划分发送任务</li>
-<li>src_idx: [num_recv_tokens] 张量，记录本地接收到的每个 token 在原始输入 x 中的索引（用于 combine 的反向路由）</li>
-<li>send_head: [num_tokens, num_ranks] 张量，记录本地原始输入的每个 token 在各个 remote rank 的 Ring Buffer 中的写入位置（用于 combine 的读取定位）这些信息在 combine 阶段会被复用，用于反向路由。更重要的是，如果输入形状和 expert 选择模式不变（例如推理时固定 batch size），可以将 handle 缓存起来，在后续的 forward pass 中直接传递给 dispatch，跳过 notify_dispatch 的 CPU 同步，大幅降低延迟。</li>
+<li><code>recv_x</code>: <code>[num_tokens, hidden]</code> 张量，归约后的结果，恢复到原始 token 数量</li>
+<li><code>recv_topk_weights</code>: <code>[num_tokens, num_topk]</code> 张量，归约后的权重</li>
 </ul>
-<p>Ring Buffer 与 Channel：任务划分机制</p>
+<p><strong>底层实现</strong>：<code>combine</code> 内部调用 C++ 的 <code>runtime.intranode_combine</code> 方法，进而调用：</p>
+<ul>
+<li><strong><code>cached_notify_combine</code> kernel</strong>：在 <code>combine</code> 开始前，重置 Ring Buffer 的 head&#x2F;tail 指针，并执行跨 GPU 的 barrier 同步，确保所有 ranks 准备就绪。</li>
+<li><strong><code>combine</code> kernel</strong>：与 <code>dispatch</code> 类似的结构，但功能相反。Sender blocks 根据 <code>handle</code> 中的 <code>src_idx</code>（记录了每个 token 的原始位置）将 expert 计算后的输出发送回<strong>原始 token 所在的 rank</strong>；Receiver blocks 从<strong>多个 ranks</strong> 接收同一个 token 的多个 expert 输出（因为一个 token 可能选择了多个 experts 分布在不同 ranks），在 float 精度下归约（加权求和），同时可选地加上 bias。</li>
+</ul>
+<p><strong>4. Handle 机制：缓存与复用</strong></p>
+<p><code>dispatch</code> 返回的 <code>handle</code> 包含了关键的通信元数据：</p>
+<ul>
+<li><code>rank_prefix_matrix</code>: <code>[num_ranks, num_ranks]</code> 前缀和矩阵，<code>[i, j]</code> 表示 rank j 接收到的前 i 个 ranks 发送的累计 token 数量（用于确定写入位置）</li>
+<li><code>channel_prefix_matrix</code>: <code>[num_ranks, num_channels]</code> 通道前缀和矩阵，用于在各个通道间均衡划分发送任务</li>
+<li><code>src_idx</code>: <code>[num_recv_tokens]</code> 张量，记录<strong>本地接收到的</strong>每个 token 在<strong>原始输入 <code>x</code></strong> 中的索引（用于 <code>combine</code> 的反向路由）</li>
+<li><code>send_head</code>: <code>[num_tokens, num_ranks]</code> 张量，记录<strong>本地原始输入</strong>的每个 token 在各个 <strong>remote rank</strong> 的 Ring Buffer 中的写入位置（用于 <code>combine</code> 的读取定位）</li>
+</ul>
+<p>这些信息在 <code>combine</code> 阶段会被复用，用于反向路由。更重要的是，如果输入形状和 expert 选择模式不变（例如推理时固定 batch size），可以将 <code>handle</code> 缓存起来，在后续的 forward pass 中直接传递给 <code>dispatch</code>，跳过 <code>notify_dispatch</code> 的 CPU 同步，大幅降低延迟。</p>
+<hr>
+<p><strong>Ring Buffer 与 Channel：任务划分机制</strong></p>
 <p>为了高效地利用 GPU 的并行计算能力，DeepEP 设计了一套分层的任务划分机制，将通信任务分解到不同粒度的硬件单元上。</p>
-<p>Block 级别：Sender 与 Receiver 分离</p>
-<p>在 dispatch 和 combine kernel 中，Block 的角色由其 Block ID (sm_id) 决定：</p>
+<p><strong>Block 级别：Sender 与 Receiver 分离</strong></p>
+<p>在 <code>dispatch</code> 和 <code>combine</code> kernel 中，Block 的角色由其 Block ID (<code>sm_id</code>) 决定：</p>
 <ul>
-<li>偶数 Block（0, 2, 4, …）：担任 Sender 角色，负责将本地数据发送到远端 ranks</li>
-<li>奇数 Block（1, 3, 5, …）：担任 Receiver 角色，负责从远端 ranks 接收数据这种设计实现了发送和接收的并行执行，最大化带宽利用率。例如，一个 GPU 有 132 个 SMs，启动 132 个 Blocks，其中 66 个 Blocks 同时发送数据，66 个 Blocks 同时接收数据。</li>
+<li><strong>偶数 Block（0, 2, 4, …）</strong>：担任 <strong>Sender</strong> 角色，负责将本地数据发送到远端 ranks</li>
+<li><strong>奇数 Block（1, 3, 5, …）</strong>：担任 <strong>Receiver</strong> 角色，负责从远端 ranks 接收数据</li>
 </ul>
-<p>Channel：负载均衡的并行通道</p>
-<p>由于 Block 是成对出现的（一个 Sender + 一个 Receiver），实际的并行度是 num_blocks &#x2F; 2，DeepEP 将这个值称为 num_channels（通道数）。每个通道负责处理一部分通信任务。</p>
-<p>在 dispatch 中，每个通道负责的任务划分如下：</p>
-<ul>
-<li>Sender 端：每个通道负责将本地需要发送给某个 remote rank 的一部分 tokens 发送出去。对于目标 rank rank_id，通道 channel_id 负责发送的 token 范围由 channel_prefix_matrix[rank_id * num_channels + channel_id] 确定。这个矩阵在 notify_dispatch kernel 中计算，确保每个通道的工作量大致均衡。</li>
-<li>Receiver 端：每个通道负责接收一部分最终输出 tokens（从所有 remote ranks 接收）。接收的 token 范围由 本地将接收到的总 token 数 num_recv_tokens 平均分配给 num_channels 个通道。计算任务范围的辅助函数：</li>
-</ul>
-<p>&#x2F;&#x2F; 给定总任务数、通道数和通道 ID，计算该通道负责的任务范围<br>get_channel_task_range(num_tokens, num_channels, channel_id, token_start_idx, token_end_idx);<br>这个函数确保任务尽可能均匀分配，避免某些通道空闲而另一些超载。</p>
-<p>Ring Buffer：流控与缓冲</p>
-<p>Ring Buffer 是 P2P 通信的核心数据结构，用于在 Sender 和 Receiver 之间缓冲数据。每个 rank 的 NVLink 共享内存中，为每个 (channel, remote_rank) 对分配了一个独立的 Ring Buffer，用于接收来自该 remote_rank 通过该 channel 发送的数据。换句话说，Rank A 的 Ring Buffer 由 Rank A 自己（作为 Receiver）读取，由其他 ranks（作为 Sender）写入。</p>
+<p>这种设计实现了发送和接收的并行执行，最大化带宽利用率。例如，一个 GPU 有 132 个 SMs，启动 132 个 Blocks，其中 66 个 Blocks 同时发送数据，66 个 Blocks 同时接收数据。</p>
+<p><strong>Channel：负载均衡的并行通道</strong></p>
+<p>由于 Block 是成对出现的（一个 Sender + 一个 Receiver），实际的并行度是 <code>num_blocks / 2</code>，DeepEP 将这个值称为 <code>num_channels</code>（通道数）。每个通道负责处理一部分通信任务。</p>
+<p>在 <code>dispatch</code> 中，每个通道负责的任务划分如下：</p>
+<ol>
+<li><strong>Sender 端</strong>：每个通道负责将<strong>本地需要发送给某个 remote rank</strong> 的一部分 tokens 发送出去。对于目标 rank <code>rank_id</code>，通道 <code>channel_id</code> 负责发送的 token 范围由 <code>channel_prefix_matrix[rank_id * num_channels + channel_id]</code> 确定。这个矩阵在 <code>notify_dispatch</code> kernel 中计算，确保每个通道的工作量大致均衡。</li>
+<li><strong>Receiver 端</strong>：每个通道负责接收一部分最终输出 tokens（从所有 remote ranks 接收）。接收的 token 范围由 <strong>本地将接收到的总 token 数</strong><code>num_recv_tokens</code> 平均分配给 <code>num_channels</code> 个通道。</li>
+</ol>
+<p><strong>计算任务范围的辅助函数</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">// 给定总任务数、通道数和通道 ID，计算该通道负责的任务范围</span><br><span class="line">get_channel_task_range(num_tokens, num_channels, channel_id, token_start_idx, token_end_idx);</span><br></pre></td></tr></table></figure>
+
+<p>这个函数确保任务尽可能均匀分配，避免某些通道空闲而另一些超载。</p>
+<p><strong>Ring Buffer：流控与缓冲</strong></p>
+<p>Ring Buffer 是 P2P 通信的核心数据结构，用于在 Sender 和 Receiver 之间缓冲数据。<strong>每个 rank 的 NVLink 共享内存中</strong>，为每个 <code>(channel, remote_rank)</code> 对分配了一个独立的 Ring Buffer，用于<strong>接收来自该 remote_rank 通过该 channel 发送的数据</strong>。换句话说，Rank A 的 Ring Buffer 由 <strong>Rank A 自己（作为 Receiver）读取</strong>，由<strong>其他 ranks（作为 Sender）写入</strong>。</p>
 <p>Ring Buffer 的关键组成部分：</p>
+<ol>
+<li><strong>数据区域</strong>：存储实际的 token embeddings、expert IDs、权重等数据</li>
+<li><strong>Head 指针</strong>：由 Receiver 更新，指示已消费的位置</li>
+<li><strong>Tail 指针</strong>：由 Sender 更新，指示已生产的位置</li>
+</ol>
+<p><strong>流控机制</strong>：</p>
 <ul>
-<li><p>数据区域：存储实际的 token embeddings、expert IDs、权重等数据</p>
-</li>
-<li><p>Head 指针：由 Receiver 更新，指示已消费的位置</p>
-</li>
-<li><p>Tail 指针：由 Sender 更新，指示已生产的位置流控机制：</p>
-</li>
-<li><p>Sender 流控：在写入数据前，Sender 使用 ld_volatile_global 轮询 Head 指针，检查 Ring Buffer 是否有足够的空闲槽位（buffer_size - (tail - head)  &#x3D; num_tokens_to_send）。如果空间不足，busy-wait 等待 Receiver 消费数据。</p>
-</li>
-<li><p>Receiver 流控：Receiver 使用 ld_acquire_sys_global 轮询 Tail 指针，等待 Sender 发送数据（tail   head）。读取数据后，使用 st_relaxed_sys_global 更新 Head 指针，通知 Sender 释放槽位。这种 Producer-Consumer 模式通过 Acquire-Release 内存序保证了数据的正确性和可见性，同时避免了全局同步的开销。</p>
-</li>
+<li><strong>Sender 流控</strong>：在写入数据前，Sender 使用 <code>ld_volatile_global</code> 轮询 Head 指针，检查 Ring Buffer 是否有足够的空闲槽位（<code>buffer_size - (tail - head) &gt;= num_tokens_to_send</code>）。如果空间不足，busy-wait 等待 Receiver 消费数据。</li>
+<li><strong>Receiver 流控</strong>：Receiver 使用 <code>ld_acquire_sys_global</code> 轮询 Tail 指针，等待 Sender 发送数据（<code>tail &gt; head</code>）。读取数据后，使用 <code>st_relaxed_sys_global</code> 更新 Head 指针，通知 Sender 释放槽位。</li>
 </ul>
-<p>任务划分的层次总结：</p>
-<p>Kernel 级别:<br>  └─ num_blocks 个 Blocks（例如 132 个）<br>       ├─ Sender Blocks（偶数，66 个）<br>       │    └─ 每个 Block 负责一个 Channel 的发送任务<br>       │         └─ Warps 级别：每个 Warp 负责发送给特定的 remote rank<br>       │              └─ Threads 级别：并行拷贝数据<br>       │<br>       └─ Receiver Blocks（奇数，66 个）<br>            └─ 每个 Block 负责一个 Channel 的接收任务<br>                 └─ Warps 级别：每个 Warp 负责从特定的 remote rank 接收<br>                      └─ Threads 级别：并行拷贝和归约数据<br>通过这种分层设计，DeepEP 实现了高度并行的 All-to-All 通信，充分利用了 NVLink 的带宽和 GPU 的计算资源。</p>
-<p>接下来的章节将深入讲解 get_dispatch_layout、notify_dispatch、dispatch 和 combine 的具体实现细节。</p>
-<p>get_dispatch_layout函数作用与输入输出</p>
-<p>get_dispatch_layout 是 Dispatch 流程的第一步，用于计算通信所需的元数据。这是一个可选的预计算步骤，但在实际应用中非常有用，尤其是在推理场景中可以缓存结果以提升性能。</p>
-<p>在工作流中的位置：</p>
-<p>topk_idx (expert 选择) → get_dispatch_layout → 布局元数据 → notify_dispatch &#x2F; dispatch<br>输入：</p>
+<p>这种 Producer-Consumer 模式通过 Acquire-Release 内存序保证了数据的正确性和可见性，同时避免了全局同步的开销。</p>
+<p><strong>任务划分的层次总结</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">Kernel 级别:</span><br><span class="line">  └─ num_blocks 个 Blocks（例如 132 个）</span><br><span class="line">       ├─ Sender Blocks（偶数，66 个）</span><br><span class="line">       │    └─ 每个 Block 负责一个 Channel 的发送任务</span><br><span class="line">       │         └─ Warps 级别：每个 Warp 负责发送给特定的 remote rank</span><br><span class="line">       │              └─ Threads 级别：并行拷贝数据</span><br><span class="line">       │</span><br><span class="line">       └─ Receiver Blocks（奇数，66 个）</span><br><span class="line">            └─ 每个 Block 负责一个 Channel 的接收任务</span><br><span class="line">                 └─ Warps 级别：每个 Warp 负责从特定的 remote rank 接收</span><br><span class="line">                      └─ Threads 级别：并行拷贝和归约数据</span><br></pre></td></tr></table></figure>
+
+<p>通过这种分层设计，DeepEP 实现了高度并行的 All-to-All 通信，充分利用了 NVLink 的带宽和 GPU 的计算资源。</p>
+<hr>
+<p>接下来的章节将深入讲解 <code>get_dispatch_layout</code>、<code>notify_dispatch</code>、<code>dispatch</code> 和 <code>combine</code> 的具体实现细节。</p>
+<h3 id="get-dispatch-layout"><a href="#get-dispatch-layout" class="headerlink" title="get_dispatch_layout"></a>get_dispatch_layout</h3><p><strong>函数作用与输入输出</strong></p>
+<p><code>get_dispatch_layout</code> 是 Dispatch 流程的第一步，用于计算通信所需的元数据。这是一个可选的预计算步骤，但在实际应用中非常有用，尤其是在推理场景中可以缓存结果以提升性能。</p>
+<p><strong>在工作流中的位置</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">topk_idx (expert 选择) → get_dispatch_layout → 布局元数据 → notify_dispatch / dispatch</span><br></pre></td></tr></table></figure>
+
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>topk_idx: [num_tokens, num_topk] 张量，每个 token 选择的 expert IDs（-1 表示未选择）输出：</p>
-</li>
-<li><p>num_tokens_per_rank: [num_ranks] 张量，本地 rank 需要向各个 rank 发送的 token 数量</p>
-</li>
-<li><p>num_tokens_per_expert: [num_experts] 张量，各个 expert 将接收到的 token 总数（全局统计）</p>
-</li>
-<li><p>is_token_in_rank: [num_tokens, num_ranks] 布尔张量，本地的各个 token 是否需要发送到各个 rank宏观逻辑：</p>
-</li>
-<li><p>Expert → Rank 映射：根据 expert 到 rank 的分配策略（expert_id &#x2F; num_experts_per_rank &#x3D; rank_id），确定每个 token 需要发送到哪些 ranks</p>
-</li>
-<li><p>统计聚合：并行统计每个 expert 和每个 rank 接收的 token 数量</p>
-</li>
-<li><p>布尔标记：标记每个 token 是否需要发送到某个 rank（用于后续的数据拷贝）Kernel 设计</p>
-</li>
+<li><code>topk_idx</code>: <code>[num_tokens, num_topk]</code> 张量，每个 token 选择的 expert IDs（<code>-1</code> 表示未选择）</li>
 </ul>
-<p>Kernel 启动时，每个 Block 使用 256 个线程。Block 的总数等于 ceil(num_experts &#x2F; 4) + ceil(num_ranks &#x2F; 8)。其中，Block ID 在 [0, ceil(num_experts &#x2F; 4)) 范围内的 Blocks 负责统计 experts（每个 Block 处理 4 个 experts），Block ID 在 [ceil(num_experts &#x2F; 4), 总数) 范围内的 Blocks 负责统计 ranks（每个 Block 处理 8 个 ranks）。</p>
-<p>任务划分：Expert 统计与 Rank 统计分离</p>
-<p>Kernel 被设计成两个功能独立的部分。负责 expert 统计的 Blocks（根据 Block ID 判断：sm_id * 4   num_experts）会统计每个 expert 将接收多少 tokens。每个这样的 Block 分配到 4 个连续的 experts，Block 内的所有线程并行遍历所有 tokens。在遍历过程中，每个 warp 的 32 个线程访问连续的 32 个 tokens 的 topk_idx，这种访问模式是合并的（coalesced），编译器可以自动进行向量化加载，充分利用内存带宽。对于读取到的每个 token，检查其 topk_idx 中是否包含当前 Block 负责的 experts。为了避免对全局内存 num_tokens_per_expert 进行原子操作（这会导致严重的竞争和延迟），每个线程在 Shared Memory 中维护自己的局部计数器（二维数组：[256 线程][4 experts]）。遍历完成后通过 __syncthreads() 同步，然后每个线程负责对一个 expert 的所有线程计数进行简单的列求和，最终写入全局内存。这种设计避免了复杂的 warp reduce，只需要顺序累加即可。</p>
-<p>负责 rank 统计的 Blocks 会统计每个 rank 将接收多少 tokens，同时生成 is_token_in_rank 布尔数组。每个这样的 Block 负责 8 个连续的 ranks，首先根据 expert 到 rank 的映射关系（expert_id &#x2F; num_experts_per_rank &#x3D; rank_id）计算出这些 ranks 对应的 expert 范围。然后，所有线程并行遍历所有 tokens，访问模式与 expert 统计相同，确保合并访问。对于每个 token，检查其选择的 experts 是否落在当前 Block 负责的 expert 范围内，进而确定该 token 是否需要发送到对应的 ranks。每个线程使用一个临时的布尔数组记录当前 token 属于哪些 ranks，一方面将这个布尔数组写入全局内存的 is_token_in_rank（虽然写入跨越多个 ranks，但每个 Block 只负责 8 列，写入冲突较少），另一方面累加到 Shared Memory 的计数器中。最后同样通过 __syncthreads() 同步后进行列求和，得到每个 rank 的 token 数量。</p>
+<p><strong>输出</strong>：</p>
+<ul>
+<li><code>num_tokens_per_rank</code>: <code>[num_ranks]</code> 张量，<strong>本地 rank</strong> 需要向各个 rank 发送的 token 数量</li>
+<li><code>num_tokens_per_expert</code>: <code>[num_experts]</code> 张量，各个 expert 将接收到的 token 总数（全局统计）</li>
+<li><code>is_token_in_rank</code>: <code>[num_tokens, num_ranks]</code> 布尔张量，<strong>本地的</strong>各个 token 是否需要发送到各个 rank</li>
+</ul>
+<p><strong>宏观逻辑</strong>：</p>
+<ol>
+<li><strong>Expert → Rank 映射</strong>：根据 expert 到 rank 的分配策略（<code>expert_id / num_experts_per_rank = rank_id</code>），确定每个 token 需要发送到哪些 ranks</li>
+<li><strong>统计聚合</strong>：并行统计每个 expert 和每个 rank 接收的 token 数量</li>
+<li><strong>布尔标记</strong>：标记每个 token 是否需要发送到某个 rank（用于后续的数据拷贝）</li>
+</ol>
+<hr>
+<p><strong>Kernel 设计</strong></p>
+<p>Kernel 启动时，每个 Block 使用 256 个线程。Block 的总数等于 <code>ceil(num_experts / 4) + ceil(num_ranks / 8)</code>。其中，Block ID 在 <code>[0, ceil(num_experts / 4))</code> 范围内的 Blocks 负责统计 experts（每个 Block 处理 4 个 experts），Block ID 在 <code>[ceil(num_experts / 4), 总数)</code> 范围内的 Blocks 负责统计 ranks（每个 Block 处理 8 个 ranks）。</p>
+<p><strong>任务划分：Expert 统计与 Rank 统计分离</strong></p>
+<p>Kernel 被设计成两个功能独立的部分。负责 expert 统计的 Blocks（根据 Block ID 判断：<code>sm_id * 4 &lt; num_experts</code>）会统计每个 expert 将接收多少 tokens。每个这样的 Block 分配到 4 个连续的 experts，Block 内的所有线程并行遍历所有 tokens。在遍历过程中，每个 warp 的 32 个线程访问连续的 32 个 tokens 的 <code>topk_idx</code>，这种访问模式是合并的（coalesced），编译器可以自动进行向量化加载，充分利用内存带宽。对于读取到的每个 token，检查其 <code>topk_idx</code> 中是否包含当前 Block 负责的 experts。为了避免对全局内存 <code>num_tokens_per_expert</code> 进行原子操作（这会导致严重的竞争和延迟），每个线程在 Shared Memory 中维护自己的局部计数器（二维数组：<code>[256 线程][4 experts]</code>）。遍历完成后通过 <code>__syncthreads()</code> 同步，然后每个线程负责对一个 expert 的所有线程计数进行简单的列求和，最终写入全局内存。这种设计避免了复杂的 warp reduce，只需要顺序累加即可。</p>
+<p>负责 rank 统计的 Blocks 会统计每个 rank 将接收多少 tokens，同时生成 <code>is_token_in_rank</code> 布尔数组。每个这样的 Block 负责 8 个连续的 ranks，首先根据 expert 到 rank 的映射关系（<code>expert_id / num_experts_per_rank = rank_id</code>）计算出这些 ranks 对应的 expert 范围。然后，所有线程并行遍历所有 tokens，访问模式与 expert 统计相同，确保合并访问。对于每个 token，检查其选择的 experts 是否落在当前 Block 负责的 expert 范围内，进而确定该 token 是否需要发送到对应的 ranks。每个线程使用一个临时的布尔数组记录当前 token 属于哪些 ranks，一方面将这个布尔数组写入全局内存的 <code>is_token_in_rank</code>（虽然写入跨越多个 ranks，但每个 Block 只负责 8 列，写入冲突较少），另一方面累加到 Shared Memory 的计数器中。最后同样通过 <code>__syncthreads()</code> 同步后进行列求和，得到每个 rank 的 token 数量。</p>
 <p>这种分离设计的优势在于高并行度：Expert 统计和 Rank 统计可以由不同的 Blocks 同时进行，没有依赖关系。同时，将任务划分给多个 Blocks 而不是让单个 Block 处理所有 experts 或所有 ranks，避免了单个 Block 成为瓶颈。整个 kernel 的计算非常简单，只有整数的比较和加法，性能主要受限于内存访问，而通过上述的合并访问和 Shared Memory 规约设计，已经实现了较好的内存效率。</p>
-<p>Notify Dispatch函数作用与输入输出</p>
-<p>notify_dispatch 是 Dispatch 的核心准备步骤，负责在所有 ranks 之间交换元数据，计算通信布局，并通知 CPU 动态分配输出张量。这个 kernel 解决了 MoE 通信中最关键的问题：在动态形状的情况下，如何让每个 rank 知道自己将接收多少 tokens，以及如何将发送任务均匀分配给多个 channels。</p>
-<p>在工作流中的位置：</p>
-<p>get_dispatch_layout → notify_dispatch → CPU 分配输出张量 → dispatch<br>                          ↓<br>                    交换元数据、计算前缀和<br>输入：</p>
+<h3 id="Notify-Dispatch"><a href="#Notify-Dispatch" class="headerlink" title="Notify Dispatch"></a>Notify Dispatch</h3><p><strong>函数作用与输入输出</strong></p>
+<p><code>notify_dispatch</code> 是 Dispatch 的核心准备步骤，负责在所有 ranks 之间交换元数据，计算通信布局，并通知 CPU 动态分配输出张量。这个 kernel 解决了 MoE 通信中最关键的问题：在动态形状的情况下，如何让每个 rank 知道自己将接收多少 tokens，以及如何将发送任务均匀分配给多个 channels。</p>
+<p><strong>在工作流中的位置</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">get_dispatch_layout → notify_dispatch → CPU 分配输出张量 → dispatch</span><br><span class="line">                          ↓</span><br><span class="line">                    交换元数据、计算前缀和</span><br></pre></td></tr></table></figure>
+
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>num_tokens_per_rank: [num_ranks] 张量，本地 rank 向各个 rank 发送的 token 数量</p>
-</li>
-<li><p>num_tokens_per_expert: [num_experts] 张量，各个 expert 接收的 token 数量（用于 alignment）</p>
-</li>
-<li><p>is_token_in_rank: [num_tokens, num_ranks] 布尔张量，本地的各个 token 是否发送到各个 rank输出：</p>
-</li>
-<li><p>rank_prefix_matrix: [num_ranks, num_ranks] 前缀和矩阵，[i, j] 表示 rank j 接收到的前 i 个 ranks 发送的累计 token 数量（用于确定每个 rank 在最终输出中的写入起始位置）</p>
-</li>
-<li><p>channel_prefix_matrix: [num_ranks, num_channels] 前缀和矩阵，[dst_rank, channel] 表示本地 rank 向 dst_rank 发送时，前 channel 个通道累计发送的 token 数量（用于任务划分）</p>
-</li>
-<li><p>moe_recv_counter_mapped: 标量，本地 rank 将接收到的总 token 数量（写入 CPU-GPU 共享的 mapped memory）</p>
-</li>
-<li><p>moe_recv_expert_counter_mapped: [num_local_experts] 数组，各个本地 expert 将接收的 token 数量（aligned），写入 mapped memory宏观逻辑：</p>
-</li>
-<li><p>P2P Atomic 元数据交换：每个 rank 将自己的 num_tokens_per_rank 和 num_tokens_per_expert 通过 P2P 写入到所有其他 ranks 的共享内存中，形成一个全局的矩阵</p>
-</li>
-<li><p>前缀和计算：在本地的共享内存上计算前缀和，确定每个 rank 在最终输出中的写入位置</p>
-</li>
-<li><p>Channel 任务划分：统计每个 channel 向各个 rank 发送的 token 数量，并计算前缀和，用于后续的负载均衡</p>
-</li>
-<li><p>CPU 通知：将本地接收到的总 token 数量和 per-expert 数量写入 mapped memory，CPU 通过 busy-loop 读取后动态分配输出张量Kernel 设计</p>
-</li>
+<li><code>num_tokens_per_rank</code>: <code>[num_ranks]</code> 张量，<strong>本地 rank</strong> 向各个 rank 发送的 token 数量</li>
+<li><code>num_tokens_per_expert</code>: <code>[num_experts]</code> 张量，各个 expert 接收的 token 数量（用于 alignment）</li>
+<li><code>is_token_in_rank</code>: <code>[num_tokens, num_ranks]</code> 布尔张量，本地的各个 token 是否发送到各个 rank</li>
 </ul>
-<p>Kernel 启动时使用 1 + num_ranks 个 Blocks，每个 Block 包含若干线程（通常是 256 或 512）。这种不对称的设计将 kernel 分成两个功能独立的部分：Block 0 负责元数据交换和前缀和计算，其余 Blocks 负责 channel 任务划分。</p>
-<p>Block 0：元数据交换与前缀和计算</p>
-<p>Block 0 是整个 kernel 的核心，它协调所有 ranks 之间的元数据交换。首先，通过 barrier_block 进行第一次跨 GPU 同步，确保所有 ranks 的 Block 0 都已启动。然后，前 num_ranks 个线程（thread_id   num_ranks）各自负责一个目标 rank：每个线程将本地的 num_tokens_per_rank[thread_id] 通过 P2P 写入到 buffer_ptrs[thread_id] 指向的远端 rank 的 NVLink 缓冲区中。具体来说，写入位置是 per_rank_buffer[rank * num_ranks + thread_id]，其中 rank 是本地 rank ID。这样，经过这一步后，每个 rank 的 NVLink 缓冲区中都积累了所有 ranks 发送给它的 token 数量，形成了一个 [num_ranks, num_ranks] 的矩阵，行表示来源 rank，列表示目标 rank。</p>
-<p>同时，线程还将 num_tokens_per_expert 写入到 per_expert_buffer 中，这个信息用于后续的 expert alignment（确保每个 expert 处理的 token 数量是某个值的倍数，方便批处理）。</p>
-<p>第二次 barrier_block 等待所有 ranks 完成写入。之后，Block 0 在本地的 NVLink 缓冲区上计算前缀和：对于 per_rank_buffer 的每一列（代表本地 rank 从各个 ranks 接收的 tokens），沿行方向累加，得到前缀和矩阵。前缀和的最后一个元素 local_per_rank_buffer[(num_ranks - 1) * num_ranks + rank] 就是本地 rank 将接收到的总 token 数量，将其写入 moe_recv_counter_mapped，这是一个 CPU-GPU 共享的 mapped memory 地址，CPU 可以直接读取。</p>
-<p>对于 per_expert_buffer，所有 ranks 的数据被累加并进行 alignment 后，写入 moe_recv_expert_counter_mapped。Alignment 的目的是确保每个 expert 处理的 token 数量是 expert_alignment 的倍数，这样可以更好地利用 GPU 的并行性（例如，warp 大小或 TMA 块大小的对齐）。</p>
-<p>计算完成后，将 rank_prefix_matrix 拷贝到另一个张量中（用于后续的 dispatch 和 combine kernel），并对 NVLink 缓冲区中的某些区域进行 memset 清零（为后续的 Ring Buffer head&#x2F;tail 指针腾出空间）。最后，第三次 barrier_block 确保所有 ranks 完成了这些操作，才能继续执行后续的 dispatch kernel。</p>
-<p>Blocks 1 ~ num_ranks：Channel 任务划分</p>
-<p>除了 Block 0，其余的 Blocks（sm_id &#x3D; 1, 2, …, num_ranks）各自负责计算向一个目标 rank 发送时的 channel 任务划分。具体来说，Block sm_id 负责目标 rank dst_rank &#x3D; sm_id - 1。</p>
-<p>每个 Block 内的 warps 并行处理不同的 channels（for channel_id in range(warp_id, num_channels, num_warps)）。对于每个 channel，根据 get_channel_task_range 计算该 channel 负责的 token 范围 [token_start_idx, token_end_idx)，然后遍历这些 tokens，使用 is_token_in_rank 判断该 token 是否需要发送到 dst_rank，累加计数。Warp 内的 32 个线程并行处理不同的 tokens（步长为 32），最后通过 warp_reduce_sum 将 warp 内的计数求和，由一个线程写入 channel_prefix_matrix[dst_rank * num_channels + channel_id]。</p>
-<p>所有 channels 统计完成后，通过 __syncthreads() 同步，然后由 thread_id &#x3D;&#x3D; 0 的线程计算该目标 rank 的 channel 前缀和：channel_prefix_matrix[dst_rank * num_channels + i] 累加前面所有 channels 的值。这个前缀和矩阵告诉后续的 dispatch kernel：当向 dst_rank 发送时，前 i 个 channels 累计负责发送多少 tokens，从而可以确定每个 channel 的任务边界。</p>
-<p>跨 GPU 同步的精妙设计</p>
-<p>notify_dispatch 中最关键的技术是 barrier_block 实现的跨 GPU 同步。传统的 Grid Sync 只能同步单个 GPU 内的所有 Blocks，而 barrier_block 通过 P2P atomic 操作（atomicAdd_system 和 atomicSub_system）实现了多个 GPU 之间的 Block 级同步。具体机制是：每个 rank 给自己的 barrier signal 加一个标记，同时给其他所有 ranks 的 barrier signal 减去相同的标记。然后，每个 rank 轮询自己的 barrier signal，直到所有位置都小于等于 0，说明所有其他 ranks 都已经完成了相应的操作。这种”借贷”机制避免了复杂的计数器管理，只需要简单的加减和轮询即可。</p>
-<p>三次 barrier_block 调用分别确保了：1）所有 ranks 都启动了 Block 0，2）所有 ranks 都完成了元数据写入，3）所有 ranks 都完成了前缀和计算和内存清零。这种同步是必须的，因为每个 rank 的计算依赖于其他 ranks 写入的数据。如果没有正确的同步，可能会读到不完整或错误的数据，导致后续的 dispatch kernel 出错。</p>
-<p>CPU 同步：Busy-Loop 与动态分配</p>
-<p>在 kernel 执行完毕后，CPU 端会通过 busy-loop 轮询 moe_recv_counter_mapped 和 moe_recv_expert_counter_mapped。这两个变量在 kernel 启动前被初始化为 -1，kernel 执行过程中会将它们更新为非负的实际值。CPU 不断读取这些值，一旦发现它们都变为非负数，就说明 GPU 端的元数据交换已经完成，CPU 可以根据 moe_recv_counter 的值动态分配 recv_x 等输出张量。这种 busy-loop 的延迟通常只有几微秒到几十微秒，远低于使用 CUDA Event 或 Stream Sync 的开销（通常需要几百微秒），对于低延迟的 MoE 通信至关重要。</p>
-<p>值得注意的是，如果设置了 num_worst_tokens   0，则跳过 CPU 同步，直接分配固定大小的输出张量。这种模式用于 CUDA Graph 兼容性，因为 CUDA Graph 不允许在 Graph 执行过程中动态分配张量。</p>
-<p>原子性与单生产者模型</p>
-<p>moe_recv_counter_mapped 的更新使用的是普通的赋值操作，而不是原子操作或特殊的内存序指令。这是因为在每个 rank 的 notify_dispatch kernel 中，只有 Block 0 的一个特定线程（满足 thread_id &#x3D;&#x3D; rank 的线程）会写入这个 mapped memory 地址。这是一个典型的单生产者-单消费者模式：GPU 端只有一个线程写入，CPU 端只有一个线程读取，不存在竞争写入的问题（但是本人不确定这里是否有机制保证对moe_recv_counter_mapped的写入是原子性的）。</p>
-<p>Cached 模式：复用 Layout 信息</p>
-<p>当用户明确知道两次 dispatch 调用的 token 路由模式完全相同时（例如相同输入的重复处理、性能测试、或某些特殊的循环结构），可以通过提供 cached 的 rank_prefix_matrix 和 channel_prefix_matrix 来使用 cached_notify_dispatch，跳过完整的元数据交换和前缀和计算过程。这个简化版本的 kernel 直接复用上一次执行中缓存的 layout 信息，只需要完成两个任务：</p>
+<p><strong>输出</strong>：</p>
 <ul>
-<li>复制 Layout 信息：将 cached 的 rank_prefix_matrix 从 GPU 全局内存复制到本地 rank 的 NVLink 缓冲区中，供后续的 dispatch kernel 读取</li>
-<li>清零 Ring Buffer 元数据：将 NVLink 缓冲区中用于 Ring Buffer head&#x2F;tail 指针的区域清零，为新一轮的 dispatch 做准备整个过程只启动一个 Block，使用两次 barrier_block 进行跨 GPU 同步：第一次确保所有 ranks 都启动了，第二次确保所有 ranks 都完成了复制和清零。相比完整的 notify_dispatch，cached_notify_dispatch 省去了 P2P 元数据交换、前缀和计算、CPU 同步等步骤</li>
+<li><code>rank_prefix_matrix</code>: <code>[num_ranks, num_ranks]</code> 前缀和矩阵，<code>[i, j]</code> 表示 rank j 接收到的前 i 个 ranks 发送的累计 token 数量（用于确定每个 rank 在最终输出中的写入起始位置）</li>
+<li><code>channel_prefix_matrix</code>: <code>[num_ranks, num_channels]</code> 前缀和矩阵，<code>[dst_rank, channel]</code> 表示本地 rank 向 <code>dst_rank</code> 发送时，前 <code>channel</code> 个通道累计发送的 token 数量（用于任务划分）</li>
+<li><code>moe_recv_counter_mapped</code>: 标量，<strong>本地 rank 将接收到的总 token 数量</strong>（写入 CPU-GPU 共享的 mapped memory）</li>
+<li><code>moe_recv_expert_counter_mapped</code>: <code>[num_local_experts]</code> 数组，各个本地 expert 将接收的 token 数量（aligned），写入 mapped memory</li>
 </ul>
-<p>Dispatch之Sender函数作用与输入输出</p>
-<p>dispatch kernel 是 DeepEP 通信的核心，负责将本地 rank 的 tokens 根据路由信息 All-to-All 分发到所有 ranks。这个 kernel 的独特之处在于，它在一个 kernel 中同时实现了 Sender 和 Receiver 的功能：偶数编号的 Blocks 作为 Sender 发送数据，奇数编号的 Blocks 作为 Receiver 接收数据。两者通过 P2P 访问的 Ring Buffer 进行通信，实现了高效的流水线式数据传输。</p>
-<p>在工作流中的位置：</p>
-<p>notify_dispatch → CPU 分配输出张量 → dispatch (Sender + Receiver 同时运行)<br>输入（Sender 视角）：</p>
-<ul>
-<li><p>x: [num_tokens, hidden_dim] 输入 token 特征</p>
-</li>
-<li><p>topk_idx, topk_weights: [num_tokens, num_topk] 路由信息（每个 token 的 expert 选择和权重）</p>
-</li>
-<li><p>is_token_in_rank: [num_tokens, num_ranks] 布尔张量，指示每个 token 是否发送到各个 rank</p>
-</li>
-<li><p>channel_prefix_matrix: [num_ranks, num_channels] 前缀和矩阵，用于任务划分输出（Sender 视角）：</p>
-</li>
-<li><p>send_head: [num_tokens, num_ranks] 元数据，记录每个 token 发送到各个 rank 时在 Ring Buffer 中的位置（用于后续的 combine kernel 进行路由）中间媒介：Ring Buffer，存储在各个 rank 的 NVLink 缓冲区中，包含数据（x、topk_idx、topk_weights、x_scales）和元数据（src_idx、head_idx、tail_idx、start_offset、end_offset）</p>
-</li>
-</ul>
-<p>Kernel 设计与任务划分</p>
-<p>Kernel 启动时使用 num_sms 个 Blocks（num_sms 通常等于 GPU 的 SM 总数，要求必须是偶数），每个 Block 包含 768 个线程（kNumThreads &#x3D; 768）。偶数编号的 Blocks（sm_id % 2 &#x3D;&#x3D; 0）作为 Sender，奇数编号的 Blocks 作为 Receiver。这种交错的设计配合 Hopper 架构的 Thread Block Clusters（clusterDim.x &#x3D; 2），使得 Sender 和 Receiver Blocks 可以成对调度（除了提高部分metadata数据访问的局部性，还有什么作用吗？）。</p>
-<p>Sender 的任务划分：</p>
-<ul>
-<li>Block 级：每个 Sender Block 负责一个 channel 的发送任务。Channel 是对 token 范围的划分，第 channel_id 个 channel 负责处理 token 范围 [token_start_idx, token_end_idx)。num_channels &#x3D; num_sms &#x2F; 2，即 SM 总数的一半用于发送，另一半用于接收</li>
-<li>Warp 级：每个 Block 内有 24 个 warps（768 &#x2F; 32），按 rank 划分，24 &#x2F; num_ranks 个 warps 共同负责向同一个目标 rank 发送数据。例如，如果 num_ranks &#x3D; 8，则每 3 个 warps 负责向一个 rank 发送；如果 num_ranks &#x3D; 4，则每 6 个 warps 负责一个 rank</li>
-<li>Thread 级：每个 warp 内的 32 个线程协作完成数据拷贝，使用向量化的 warp copy 进行高效传输Ring Buffer 的内存布局</li>
-</ul>
-<p>每个 rank 的 NVLink 缓冲区中，为每个 (channel, rank) 对分配了独立的 Ring Buffer，用于 Producer（Sender）和 Consumer（Receiver）之间的异步通信。Ring Buffer 的布局如下（按顺序排列）：</p>
-<ul>
-<li><p>元数据区域（共享给所有 channels）：</p>
-</li>
-<li><p>rank_prefix_matrix: [num_ranks, num_ranks]，由 notify_dispatch 写入，dispatch 读取</p>
-</li>
-<li><p>Per-Channel 元数据（每个 (channel, rank) 对一份）：</p>
-</li>
-<li><p>channel_start_offset: 本 channel 向目标 rank 发送的起始 token 在最终 recv_x 中的偏移（取负存储以区分零值）</p>
-</li>
-<li><p>channel_end_offset: 本 channel 向目标 rank 发送的结束 token 偏移（取负存储）</p>
-</li>
-<li><p>channel_head_idx: Ring Buffer 的 head 指针，由 Receiver 更新，表示已消费的位置</p>
-</li>
-<li><p>channel_tail_idx: Ring Buffer 的 tail 指针，由 Sender 更新，表示已生产的位置</p>
-</li>
-<li><p>Per-Channel 数据缓冲区（每个 (channel, rank) 对一份，大小为 num_recv_buffer_tokens 个 slots）：</p>
-</li>
-<li><p>channel_x_buffers: [num_recv_buffer_tokens, hidden_dim] Token 特征数据</p>
-</li>
-<li><p>channel_src_idx_buffers: [num_recv_buffer_tokens] 源 token 的索引</p>
-</li>
-<li><p>channel_topk_idx_buffers: [num_recv_buffer_tokens, num_topk] Expert 索引（已转换为目标 rank 的本地索引）</p>
-</li>
-<li><p>channel_topk_weights_buffers: [num_recv_buffer_tokens, num_topk] Expert 权重</p>
-</li>
-<li><p>channel_x_scales_buffers: [num_recv_buffer_tokens, num_scales] 量化缩放因子（如果有）</p>
-</li>
-</ul>
-<p>Ring Buffer 的大小 num_recv_buffer_tokens 通常设置为足够大以容纳流水线中的多个批次，避免 Sender 阻塞等待 Receiver 消费。</p>
-<p>Sender 工作流程</p>
+<p><strong>宏观逻辑</strong>：</p>
 <ol>
-<li>初始化：声明发送范围</li>
+<li><strong>P2P Atomic 元数据交换</strong>：每个 rank 将自己的 <code>num_tokens_per_rank</code> 和 <code>num_tokens_per_expert</code> 通过 P2P 写入到所有其他 ranks 的共享内存中，形成一个全局的矩阵</li>
+<li><strong>前缀和计算</strong>：在本地的共享内存上计算前缀和，确定每个 rank 在最终输出中的写入位置</li>
+<li><strong>Channel 任务划分</strong>：统计每个 channel 向各个 rank 发送的 token 数量，并计算前缀和，用于后续的负载均衡</li>
+<li><strong>CPU 通知</strong>：将本地接收到的总 token 数量和 per-expert 数量写入 mapped memory，CPU 通过 busy-loop 读取后动态分配输出张量</li>
 </ol>
-<p>每个 Sender Block 负责一个 channel，首先需要告知对应的 Receiver：这个 channel 将会发送哪个范围的 tokens。具体来说，由每个 warp 组的第一个 warp 的一个线程（send_warp_id_in_rank &#x3D;&#x3D; 0 and elect_one_sync()）执行以下操作：</p>
-<p>从 channel_prefix_matrix 中读取本 channel 的起始和结束 token 数量（在目标 rank 的 recv_x 中的累计位置），取负后减一存储到 channel_start_offset 和 channel_end_offset（取负是为了区分零值，-1 表示 0，-2 表示 1）。这两个值使用 st_relaxed_sys_global 写入，确保跨 GPU 可见但不需要等待前序操作完成，因为这是发送的第一步操作。Receiver 会读取这两个值，计算出最终需要写入 recv_x 的起始和结束位置。</p>
-<ol start="2">
-<li>主循环：流控与数据发送</li>
+<hr>
+<p><strong>Kernel 设计</strong></p>
+<p>Kernel 启动时使用 <code>1 + num_ranks</code> 个 Blocks，每个 Block 包含若干线程（通常是 256 或 512）。这种不对称的设计将 kernel 分成两个功能独立的部分：Block 0 负责元数据交换和前缀和计算，其余 Blocks 负责 channel 任务划分。</p>
+<p><strong>Block 0：元数据交换与前缀和计算</strong></p>
+<p>Block 0 是整个 kernel 的核心，它协调所有 ranks 之间的元数据交换。首先，通过 <code>barrier_block</code> 进行第一次跨 GPU 同步，确保所有 ranks 的 Block 0 都已启动。然后，前 <code>num_ranks</code> 个线程（<code>thread_id &lt; num_ranks</code>）各自负责一个目标 rank：每个线程将本地的 <code>num_tokens_per_rank[thread_id]</code> 通过 P2P 写入到 <code>buffer_ptrs[thread_id]</code> 指向的远端 rank 的 NVLink 缓冲区中。具体来说，写入位置是 <code>per_rank_buffer[rank * num_ranks + thread_id]</code>，其中 <code>rank</code> 是本地 rank ID。这样，经过这一步后，每个 rank 的 NVLink 缓冲区中都积累了所有 ranks 发送给它的 token 数量，形成了一个 <code>[num_ranks, num_ranks]</code> 的矩阵，行表示来源 rank，列表示目标 rank。</p>
+<p>同时，线程还将 <code>num_tokens_per_expert</code> 写入到 <code>per_expert_buffer</code> 中，这个信息用于后续的 expert alignment（确保每个 expert 处理的 token 数量是某个值的倍数，方便批处理）。</p>
+<p>第二次 <code>barrier_block</code> 等待所有 ranks 完成写入。之后，Block 0 在本地的 NVLink 缓冲区上计算前缀和：对于 <code>per_rank_buffer</code> 的每一列（代表本地 rank 从各个 ranks 接收的 tokens），沿行方向累加，得到前缀和矩阵。前缀和的最后一个元素 <code>local_per_rank_buffer[(num_ranks - 1) * num_ranks + rank]</code> 就是本地 rank 将接收到的总 token 数量，将其写入 <code>moe_recv_counter_mapped</code>，这是一个 CPU-GPU 共享的 mapped memory 地址，CPU 可以直接读取。</p>
+<p>对于 <code>per_expert_buffer</code>，所有 ranks 的数据被累加并进行 alignment 后，写入 <code>moe_recv_expert_counter_mapped</code>。Alignment 的目的是确保每个 expert 处理的 token 数量是 <code>expert_alignment</code> 的倍数，这样可以更好地利用 GPU 的并行性（例如，warp 大小或 TMA 块大小的对齐）。</p>
+<p>计算完成后，将 <code>rank_prefix_matrix</code> 拷贝到另一个张量中（用于后续的 <code>dispatch</code> 和 <code>combine</code> kernel），并对 NVLink 缓冲区中的某些区域进行 memset 清零（为后续的 Ring Buffer head&#x2F;tail 指针腾出空间）。最后，第三次 <code>barrier_block</code> 确保所有 ranks 完成了这些操作，才能继续执行后续的 <code>dispatch</code> kernel。</p>
+<p><strong>Blocks 1 ~ num_ranks：Channel 任务划分</strong></p>
+<p>除了 Block 0，其余的 Blocks（<code>sm_id = 1, 2, ..., num_ranks</code>）各自负责计算向一个目标 rank 发送时的 channel 任务划分。具体来说，Block <code>sm_id</code> 负责目标 rank <code>dst_rank = sm_id - 1</code>。</p>
+<p>每个 Block 内的 warps 并行处理不同的 channels（<code>for channel_id in range(warp_id, num_channels, num_warps)</code>）。对于每个 channel，根据 <code>get_channel_task_range</code> 计算该 channel 负责的 token 范围 <code>[token_start_idx, token_end_idx)</code>，然后遍历这些 tokens，使用 <code>is_token_in_rank</code> 判断该 token 是否需要发送到 <code>dst_rank</code>，累加计数。Warp 内的 32 个线程并行处理不同的 tokens（步长为 32），最后通过 <code>warp_reduce_sum</code> 将 warp 内的计数求和，由一个线程写入 <code>channel_prefix_matrix[dst_rank * num_channels + channel_id]</code>。</p>
+<p>所有 channels 统计完成后，通过 <code>__syncthreads()</code> 同步，然后由 <code>thread_id == 0</code> 的线程计算该目标 rank 的 channel 前缀和：<code>channel_prefix_matrix[dst_rank * num_channels + i]</code> 累加前面所有 channels 的值。这个前缀和矩阵告诉后续的 <code>dispatch</code> kernel：当向 <code>dst_rank</code> 发送时，前 <code>i</code> 个 channels 累计负责发送多少 tokens，从而可以确定每个 channel 的任务边界。</p>
+<p><strong>跨 GPU 同步的精妙设计</strong></p>
+<p><code>notify_dispatch</code> 中最关键的技术是 <code>barrier_block</code> 实现的跨 GPU 同步。传统的 Grid Sync 只能同步单个 GPU 内的所有 Blocks，而 <code>barrier_block</code> 通过 P2P atomic 操作（<code>atomicAdd_system</code> 和 <code>atomicSub_system</code>）实现了多个 GPU 之间的 Block 级同步。具体机制是：每个 rank 给自己的 barrier signal 加一个标记，同时给其他所有 ranks 的 barrier signal 减去相同的标记。然后，每个 rank 轮询自己的 barrier signal，直到所有位置都小于等于 0，说明所有其他 ranks 都已经完成了相应的操作。这种”借贷”机制避免了复杂的计数器管理，只需要简单的加减和轮询即可。</p>
+<p>三次 <code>barrier_block</code> 调用分别确保了：1）所有 ranks 都启动了 Block 0，2）所有 ranks 都完成了元数据写入，3）所有 ranks 都完成了前缀和计算和内存清零。这种同步是必须的，因为每个 rank 的计算依赖于其他 ranks 写入的数据。如果没有正确的同步，可能会读到不完整或错误的数据，导致后续的 <code>dispatch</code> kernel 出错。</p>
+<p><strong>CPU 同步：Busy-Loop 与动态分配</strong></p>
+<p>在 kernel 执行完毕后，CPU 端会通过 busy-loop 轮询 <code>moe_recv_counter_mapped</code> 和 <code>moe_recv_expert_counter_mapped</code>。这两个变量在 kernel 启动前被初始化为 -1，kernel 执行过程中会将它们更新为非负的实际值。CPU 不断读取这些值，一旦发现它们都变为非负数，就说明 GPU 端的元数据交换已经完成，CPU 可以根据 <code>moe_recv_counter</code> 的值动态分配 <code>recv_x</code> 等输出张量。这种 busy-loop 的延迟通常只有几微秒到几十微秒，远低于使用 CUDA Event 或 Stream Sync 的开销（通常需要几百微秒），对于低延迟的 MoE 通信至关重要。</p>
+<p>值得注意的是，如果设置了 <code>num_worst_tokens &gt; 0</code>，则跳过 CPU 同步，直接分配固定大小的输出张量。这种模式用于 CUDA Graph 兼容性，因为 CUDA Graph 不允许在 Graph 执行过程中动态分配张量。</p>
+<p><strong>原子性与单生产者模型</strong></p>
+<p><code>moe_recv_counter_mapped</code> 的更新使用的是普通的赋值操作，而不是原子操作或特殊的内存序指令。这是因为在每个 rank 的 <code>notify_dispatch</code> kernel 中，只有 Block 0 的一个特定线程（满足 <code>thread_id == rank</code> 的线程）会写入这个 mapped memory 地址。这是一个典型的<strong>单生产者-单消费者</strong>模式：GPU 端只有一个线程写入，CPU 端只有一个线程读取，不存在竞争写入的问题（但是本人不确定这里是否有机制保证对moe_recv_counter_mapped的写入是原子性的）。</p>
+<p><strong>Cached 模式：复用 Layout 信息</strong></p>
+<p>当用户明确知道两次 <code>dispatch</code> 调用的 token 路由模式完全相同时（例如相同输入的重复处理、性能测试、或某些特殊的循环结构），可以通过提供 cached 的 <code>rank_prefix_matrix</code> 和 <code>channel_prefix_matrix</code> 来使用 <code>cached_notify_dispatch</code>，跳过完整的元数据交换和前缀和计算过程。这个简化版本的 kernel 直接复用上一次执行中缓存的 layout 信息，只需要完成两个任务：</p>
+<ol>
+<li><strong>复制 Layout 信息</strong>：将 cached 的 <code>rank_prefix_matrix</code> 从 GPU 全局内存复制到本地 rank 的 NVLink 缓冲区中，供后续的 <code>dispatch</code> kernel 读取</li>
+<li><strong>清零 Ring Buffer 元数据</strong>：将 NVLink 缓冲区中用于 Ring Buffer head&#x2F;tail 指针的区域清零，为新一轮的 <code>dispatch</code> 做准备</li>
 </ol>
-<p>Sender 的核心是一个大循环，遍历本 channel 负责的 token 范围 [token_start_idx, token_end_idx)。为了避免 Ring Buffer 溢出（Sender 生产速度超过 Receiver 消费速度），每次发送前需要进行流控检查：</p>
-<p>每个 warp 的一个线程轮询 channel_head_idx（使用 ld_volatile_global），计算当前 Ring Buffer 中已使用的 slots 数量 num_used_slots &#x3D; cached_channel_tail_idx - channel_head_idx。如果剩余空间 num_recv_buffer_tokens - num_used_slots 小于 num_max_send_tokens（本次批次计划发送的最大 token 数），则继续轮询等待。一旦有足够空间，退出轮询，整个 warp 通过 __syncwarp() 同步后继续。</p>
-<p>流控通过后，Sender 进入内层循环，最多发送 num_max_send_tokens 个 tokens（或直到 channel 的 token 范围结束）。对于每个 token，首先检查 is_token_in_rank 判断是否需要发送到当前负责的目标 rank。如果不需要发送，则跳过；如果需要发送，则执行以下操作：</p>
-<p>（1）记录 send_head：由负责该 token 的 warp（token_idx % num_send_warps_per_rank &#x3D;&#x3D; send_warp_id_in_rank）的一个线程写入 send_head[token_idx * num_ranks + responsible_rank] &#x3D; cached_channel_tail_idx，记录该 token 在 Ring Buffer 中的位置。这个值后续会被 combine kernel 使用，用于将 expert 的输出路由回原始的 rank。</p>
-<p>（2）获取 Ring Buffer slot：dst_slot_idx &#x3D; (cached_channel_tail_idx++) % num_recv_buffer_tokens，计算出在 Ring Buffer 中的循环位置，并递增本地的 tail 缓存。</p>
-<p>（3）拷贝数据和元数据：只有负责该 tail 位置的 warp（cached_channel_tail_idx % num_send_warps_per_rank &#x3D;&#x3D; send_warp_id_in_rank）执行实际的拷贝操作。这种分工确保了负载均衡，避免所有 warps 都拷贝同一个 token。拷贝操作包括：</p>
+<p>整个过程只启动一个 Block，使用两次 <code>barrier_block</code> 进行跨 GPU 同步：第一次确保所有 ranks 都启动了，第二次确保所有 ranks 都完成了复制和清零。相比完整的 <code>notify_dispatch</code>，<code>cached_notify_dispatch</code> 省去了 P2P 元数据交换、前缀和计算、CPU 同步等步骤</p>
+<h3 id="Dispatch之Sender"><a href="#Dispatch之Sender" class="headerlink" title="Dispatch之Sender"></a>Dispatch之Sender</h3><p><strong>函数作用与输入输出</strong></p>
+<p><code>dispatch</code> kernel 是 DeepEP 通信的核心，负责将本地 rank 的 tokens 根据路由信息 All-to-All 分发到所有 ranks。这个 kernel 的独特之处在于，它在一个 kernel 中同时实现了 Sender 和 Receiver 的功能：偶数编号的 Blocks 作为 Sender 发送数据，奇数编号的 Blocks 作为 Receiver 接收数据。两者通过 P2P 访问的 Ring Buffer 进行通信，实现了高效的流水线式数据传输。</p>
+<p><strong>在工作流中的位置</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">notify_dispatch → CPU 分配输出张量 → dispatch (Sender + Receiver 同时运行)</span><br></pre></td></tr></table></figure>
+
+<p><strong>输入</strong>（Sender 视角）：</p>
 <ul>
-<li>Token 特征：使用 UNROLLED_WARP_COPY 宏进行向量化的 warp 级拷贝，从 x[token_idx * hidden_int4] 拷贝到 channel_x_buffers[dst_slot_idx * hidden_int4]，使用 __ldg（只读缓存加载）和 st_na_global（no-allocate 存储，不污染 L2 cache）</li>
-<li>源索引：channel_src_idx_buffers[dst_slot_idx] &#x3D; token_idx，记录该 token 在原始输入中的索引</li>
-<li>Expert 索引和权重：前 num_topk 个线程（lane_id   num_topk）并行拷贝，同时将全局 expert 索引转换为目标 rank 的本地索引（减去 recv_expert_begin），如果 expert 不属于目标 rank 则标记为 -1</li>
-<li>量化缩放因子：如果有量化，拷贝 x_scales 到 channel_x_scales_buffers3. 提交：更新 tail 指针</li>
+<li><code>x</code>: <code>[num_tokens, hidden_dim]</code> 输入 token 特征</li>
+<li><code>topk_idx</code>, <code>topk_weights</code>: <code>[num_tokens, num_topk]</code> 路由信息（每个 token 的 expert 选择和权重）</li>
+<li><code>is_token_in_rank</code>: <code>[num_tokens, num_ranks]</code> 布尔张量，指示每个 token 是否发送到各个 rank</li>
+<li><code>channel_prefix_matrix</code>: <code>[num_ranks, num_channels]</code> 前缀和矩阵，用于任务划分</li>
 </ul>
-<p>内层循环结束后（发送了一个批次的 tokens），所有负责该目标 rank 的 warps 通过 bar.sync 进行同步，确保所有数据拷贝都已完成。然后，由第一个 warp 的一个线程使用 st_release_sys_global 更新 channel_tail_idx 为新的 cached_channel_tail_idx 值。</p>
-<p>内存序的精妙设计：这里使用 st_release_sys_global 而不是 st_relaxed_sys_global，是因为 tail 指针的更新必须保证所有前序的数据和元数据写入都已对远端 Receiver 可见。Release 语义确保了这一点：在 tail 更新之前的所有写入操作（包括 channel_x_buffers、channel_src_idx_buffers 等）都会对后续读取 tail 的 Receiver 可见。这是一个典型的 Producer-Consumer 同步模式，tail 指针的更新就是”生产完成”的信号。</p>
-<p>Receiver 会轮询 channel_tail_idx（使用 ld_acquire_sys_global），一旦检测到 tail 增加，就知道有新的数据可以消费，并且可以安全地读取 Ring Buffer 中的数据，因为 acquire-release 语义保证了可见性顺序。</p>
-<ol start="4">
-<li>循环继续</li>
+<p><strong>输出</strong>（Sender 视角）：</p>
+<ul>
+<li><code>send_head</code>: <code>[num_tokens, num_ranks]</code> 元数据，记录每个 token 发送到各个 rank 时在 Ring Buffer 中的位置（用于后续的 <code>combine</code> kernel 进行路由）</li>
+</ul>
+<p><strong>中间媒介</strong>：Ring Buffer，存储在各个 rank 的 NVLink 缓冲区中，包含数据（<code>x</code>、<code>topk_idx</code>、<code>topk_weights</code>、<code>x_scales</code>）和元数据（<code>src_idx</code>、<code>head_idx</code>、<code>tail_idx</code>、<code>start_offset</code>、<code>end_offset</code>）</p>
+<hr>
+<p><strong>Kernel 设计与任务划分</strong></p>
+<p>Kernel 启动时使用 <code>num_sms</code> 个 Blocks（<code>num_sms</code> 通常等于 GPU 的 SM 总数，要求必须是偶数），每个 Block 包含 768 个线程（<code>kNumThreads = 768</code>）。偶数编号的 Blocks（<code>sm_id % 2 == 0</code>）作为 Sender，奇数编号的 Blocks 作为 Receiver。这种交错的设计配合 Hopper 架构的 Thread Block Clusters（<code>clusterDim.x = 2</code>），使得 Sender 和 Receiver Blocks 可以成对调度（除了提高部分metadata数据访问的局部性，还有什么作用吗？）。</p>
+<p><strong>Sender 的任务划分</strong>：</p>
+<ul>
+<li><strong>Block 级</strong>：每个 Sender Block 负责一个 channel 的发送任务。Channel 是对 token 范围的划分，第 <code>channel_id</code> 个 channel 负责处理 token 范围 <code>[token_start_idx, token_end_idx)</code>。<code>num_channels = num_sms / 2</code>，即 SM 总数的一半用于发送，另一半用于接收</li>
+<li><strong>Warp 级</strong>：每个 Block 内有 24 个 warps（768 &#x2F; 32），按 rank 划分，<code>24 / num_ranks</code> 个 warps 共同负责向同一个目标 rank 发送数据。例如，如果 <code>num_ranks = 8</code>，则每 3 个 warps 负责向一个 rank 发送；如果 <code>num_ranks = 4</code>，则每 6 个 warps 负责一个 rank</li>
+<li><strong>Thread 级</strong>：每个 warp 内的 32 个线程协作完成数据拷贝，使用向量化的 warp copy 进行高效传输</li>
+</ul>
+<p><strong>Ring Buffer 的内存布局</strong></p>
+<p>每个 rank 的 NVLink 缓冲区中，为每个 <code>(channel, rank)</code> 对分配了独立的 Ring Buffer，用于 Producer（Sender）和 Consumer（Receiver）之间的异步通信。Ring Buffer 的布局如下（按顺序排列）：</p>
+<ol>
+<li><strong>元数据区域</strong>（共享给所有 channels）：</li>
 </ol>
+<ul>
+<li><code>rank_prefix_matrix</code>: <code>[num_ranks, num_ranks]</code>，由 <code>notify_dispatch</code> 写入，<code>dispatch</code> 读取</li>
+</ul>
+<ol>
+<li><strong>Per-Channel 元数据</strong>（每个 <code>(channel, rank)</code> 对一份）：</li>
+</ol>
+<ul>
+<li><code>channel_start_offset</code>: 本 channel 向目标 rank 发送的起始 token 在最终 <code>recv_x</code> 中的偏移（取负存储以区分零值）</li>
+<li><code>channel_end_offset</code>: 本 channel 向目标 rank 发送的结束 token 偏移（取负存储）</li>
+<li><code>channel_head_idx</code>: Ring Buffer 的 head 指针，由 Receiver 更新，表示已消费的位置</li>
+<li><code>channel_tail_idx</code>: Ring Buffer 的 tail 指针，由 Sender 更新，表示已生产的位置</li>
+</ul>
+<ol>
+<li><strong>Per-Channel 数据缓冲区</strong>（每个 <code>(channel, rank)</code> 对一份，大小为 <code>num_recv_buffer_tokens</code> 个 slots）：</li>
+</ol>
+<ul>
+<li><code>channel_x_buffers</code>: <code>[num_recv_buffer_tokens, hidden_dim]</code> Token 特征数据</li>
+<li><code>channel_src_idx_buffers</code>: <code>[num_recv_buffer_tokens]</code> 源 token 的索引</li>
+<li><code>channel_topk_idx_buffers</code>: <code>[num_recv_buffer_tokens, num_topk]</code> Expert 索引（已转换为目标 rank 的本地索引）</li>
+<li><code>channel_topk_weights_buffers</code>: <code>[num_recv_buffer_tokens, num_topk]</code> Expert 权重</li>
+<li><code>channel_x_scales_buffers</code>: <code>[num_recv_buffer_tokens, num_scales]</code> 量化缩放因子（如果有）</li>
+</ul>
+<p>Ring Buffer 的大小 <code>num_recv_buffer_tokens</code> 通常设置为足够大以容纳流水线中的多个批次，避免 Sender 阻塞等待 Receiver 消费。</p>
+<hr>
+<p><strong>Sender 工作流程</strong></p>
+<p><strong>1. 初始化：声明发送范围</strong></p>
+<p>每个 Sender Block 负责一个 channel，首先需要告知对应的 Receiver：这个 channel 将会发送哪个范围的 tokens。具体来说，由每个 warp 组的第一个 warp 的一个线程（<code>send_warp_id_in_rank == 0 and elect_one_sync()</code>）执行以下操作：</p>
+<p>从 <code>channel_prefix_matrix</code> 中读取本 channel 的起始和结束 token 数量（在目标 rank 的 <code>recv_x</code> 中的累计位置），取负后减一存储到 <code>channel_start_offset</code> 和 <code>channel_end_offset</code>（取负是为了区分零值，-1 表示 0，-2 表示 1）。这两个值使用 <code>st_relaxed_sys_global</code> 写入，确保跨 GPU 可见但不需要等待前序操作完成，因为这是发送的第一步操作。Receiver 会读取这两个值，计算出最终需要写入 <code>recv_x</code> 的起始和结束位置。</p>
+<p><strong>2. 主循环：流控与数据发送</strong></p>
+<p>Sender 的核心是一个大循环，遍历本 channel 负责的 token 范围 <code>[token_start_idx, token_end_idx)</code>。为了避免 Ring Buffer 溢出（Sender 生产速度超过 Receiver 消费速度），每次发送前需要进行<strong>流控检查</strong>：</p>
+<p>每个 warp 的一个线程轮询 <code>channel_head_idx</code>（使用 <code>ld_volatile_global</code>），计算当前 Ring Buffer 中已使用的 slots 数量 <code>num_used_slots = cached_channel_tail_idx - channel_head_idx</code>。如果剩余空间 <code>num_recv_buffer_tokens - num_used_slots</code> 小于 <code>num_max_send_tokens</code>（本次批次计划发送的最大 token 数），则继续轮询等待。一旦有足够空间，退出轮询，整个 warp 通过 <code>__syncwarp()</code> 同步后继续。</p>
+<p>流控通过后，Sender 进入内层循环，最多发送 <code>num_max_send_tokens</code> 个 tokens（或直到 channel 的 token 范围结束）。对于每个 token，首先检查 <code>is_token_in_rank</code> 判断是否需要发送到当前负责的目标 rank。如果不需要发送，则跳过；如果需要发送，则执行以下操作：</p>
+<p>（1）<strong>记录 send_head</strong>：由负责该 token 的 warp（<code>token_idx % num_send_warps_per_rank == send_warp_id_in_rank</code>）的一个线程写入 <code>send_head[token_idx * num_ranks + responsible_rank] = cached_channel_tail_idx</code>，记录该 token 在 Ring Buffer 中的位置。这个值后续会被 <code>combine</code> kernel 使用，用于将 expert 的输出路由回原始的 rank。</p>
+<p>（2）<strong>获取 Ring Buffer slot</strong>：<code>dst_slot_idx = (cached_channel_tail_idx++) % num_recv_buffer_tokens</code>，计算出在 Ring Buffer 中的循环位置，并递增本地的 tail 缓存。</p>
+<p>（3）<strong>拷贝数据和元数据</strong>：只有负责该 tail 位置的 warp（<code>cached_channel_tail_idx % num_send_warps_per_rank == send_warp_id_in_rank</code>）执行实际的拷贝操作。这种分工确保了负载均衡，避免所有 warps 都拷贝同一个 token。拷贝操作包括：</p>
+<ul>
+<li>Token 特征：使用 <code>UNROLLED_WARP_COPY</code> 宏进行向量化的 warp 级拷贝，从 <code>x[token_idx * hidden_int4]</code> 拷贝到 <code>channel_x_buffers[dst_slot_idx * hidden_int4]</code>，使用 <code>__ldg</code>（只读缓存加载）和 <code>st_na_global</code>（no-allocate 存储，不污染 L2 cache）</li>
+<li>源索引：<code>channel_src_idx_buffers[dst_slot_idx] = token_idx</code>，记录该 token 在原始输入中的索引</li>
+<li>Expert 索引和权重：前 <code>num_topk</code> 个线程（<code>lane_id &lt; num_topk</code>）并行拷贝，同时将全局 expert 索引转换为目标 rank 的本地索引（减去 <code>recv_expert_begin</code>），如果 expert 不属于目标 rank 则标记为 -1</li>
+<li>量化缩放因子：如果有量化，拷贝 <code>x_scales</code> 到 <code>channel_x_scales_buffers</code></li>
+</ul>
+<p><strong>3. 提交：更新 tail 指针</strong></p>
+<p>内层循环结束后（发送了一个批次的 tokens），所有负责该目标 rank 的 warps 通过 <code>bar.sync</code> 进行同步，确保所有数据拷贝都已完成。然后，由第一个 warp 的一个线程使用 <code>st_release_sys_global</code> 更新 <code>channel_tail_idx</code> 为新的 <code>cached_channel_tail_idx</code> 值。</p>
+<p><strong>内存序的精妙设计</strong>：这里使用 <code>st_release_sys_global</code> 而不是 <code>st_relaxed_sys_global</code>，是因为 tail 指针的更新必须保证<strong>所有前序的数据和元数据写入都已对远端 Receiver 可见</strong>。Release 语义确保了这一点：在 tail 更新之前的所有写入操作（包括 <code>channel_x_buffers</code>、<code>channel_src_idx_buffers</code> 等）都会对后续读取 tail 的 Receiver 可见。这是一个典型的 Producer-Consumer 同步模式，tail 指针的更新就是”生产完成”的信号。</p>
+<p>Receiver 会轮询 <code>channel_tail_idx</code>（使用 <code>ld_acquire_sys_global</code>），一旦检测到 tail 增加，就知道有新的数据可以消费，并且可以安全地读取 Ring Buffer 中的数据，因为 acquire-release 语义保证了可见性顺序。</p>
+<p><strong>4. 循环继续</strong></p>
 <p>外层循环继续，直到 channel 的所有 tokens 都发送完毕。整个过程中，Sender 和 Receiver 异步并行执行，通过 Ring Buffer 的 head&#x2F;tail 指针进行流控和同步，实现了高效的流水线通信。</p>
-<p>Dispatch之ReceiverReceiver 的任务划分</p>
-<p>Receiver 的任务划分与 Sender 类似：每个奇数编号的 Block 负责从一个源 rank 接收数据。具体来说，Block 内的 24 个 warps 按 rank 划分，每组 24 &#x2F; num_ranks 个 warps 负责从一个源 rank 的 Ring Buffer 中读取数据，拷贝到本地的 recv_x 等输出张量中。</p>
-<p>与 Sender 不同的是，Receiver 需要从多个源 ranks 接收数据并汇聚到本地，因此需要计算每个源 rank 的数据在最终输出中的偏移位置。这通过读取 rank_prefix_matrix 来实现：rank_offset 表示前面所有源 ranks 的累计 token 数量，用于确定当前源 rank 的数据应该写入 recv_x 的哪个位置。</p>
-<p>Receiver 工作流程</p>
-<ol>
-<li>初始化：读取发送范围和计算输出偏移</li>
-</ol>
-<p>Receiver 首先需要等待 Sender 写入 channel_start_offset 和 channel_end_offset。由每组 warps 的第 0 个线程（recv_thread_id_in_rank &#x3D;&#x3D; 0）使用 ld_volatile_global 轮询这两个值，直到它们不为 0（初始值）。读取后，将取负加一的值还原为实际的偏移量（因为 Sender 存储时取了负），得到 total_offset（本 channel 在目标 rank 的 recv_x 中的起始位置）和 num_tokens_to_recv（本 channel 需要接收的 token 总数）。</p>
-<p>同时，从本地 NVLink 缓冲区读取 rank_prefix_matrix 计算 rank_offset，将其加到 total_offset 上，得到最终在本地 recv_x 中的写入起始位置。第 0 个 warp 还会将 total_offset（未加 rank_offset 的版本）写入 recv_channel_offset，用于后续的 combine kernel 进行路由。</p>
-<p>所有这些值通过 __shfl_sync 在 warp 内广播，确保所有线程都获得一致的偏移信息。</p>
-<ol start="2">
-<li>主循环：轮询 tail 与数据拷贝</li>
-</ol>
+<h3 id="Dispatch之Receiver"><a href="#Dispatch之Receiver" class="headerlink" title="Dispatch之Receiver"></a>Dispatch之Receiver</h3><p><strong>Receiver 的任务划分</strong></p>
+<p>Receiver 的任务划分与 Sender 类似：每个奇数编号的 Block 负责从一个源 rank 接收数据。具体来说，Block 内的 24 个 warps 按 rank 划分，每组 <code>24 / num_ranks</code> 个 warps 负责从一个源 rank 的 Ring Buffer 中读取数据，拷贝到本地的 <code>recv_x</code> 等输出张量中。</p>
+<p>与 Sender 不同的是，Receiver 需要从多个源 ranks 接收数据并汇聚到本地，因此需要计算每个源 rank 的数据在最终输出中的偏移位置。这通过读取 <code>rank_prefix_matrix</code> 来实现：<code>rank_offset</code> 表示前面所有源 ranks 的累计 token 数量，用于确定当前源 rank 的数据应该写入 <code>recv_x</code> 的哪个位置。</p>
+<hr>
+<p><strong>Receiver 工作流程</strong></p>
+<p><strong>1. 初始化：读取发送范围和计算输出偏移</strong></p>
+<p>Receiver 首先需要等待 Sender 写入 <code>channel_start_offset</code> 和 <code>channel_end_offset</code>。由每组 warps 的第 0 个线程（<code>recv_thread_id_in_rank == 0</code>）使用 <code>ld_volatile_global</code> 轮询这两个值，直到它们不为 0（初始值）。读取后，将取负加一的值还原为实际的偏移量（因为 Sender 存储时取了负），得到 <code>total_offset</code>（本 channel 在目标 rank 的 <code>recv_x</code> 中的起始位置）和 <code>num_tokens_to_recv</code>（本 channel 需要接收的 token 总数）。</p>
+<p>同时，从本地 NVLink 缓冲区读取 <code>rank_prefix_matrix</code> 计算 <code>rank_offset</code>，将其加到 <code>total_offset</code> 上，得到最终在本地 <code>recv_x</code> 中的写入起始位置。第 0 个 warp 还会将 <code>total_offset</code>（未加 <code>rank_offset</code> 的版本）写入 <code>recv_channel_offset</code>，用于后续的 <code>combine</code> kernel 进行路由。</p>
+<p>所有这些值通过 <code>__shfl_sync</code> 在 warp 内广播，确保所有线程都获得一致的偏移信息。</p>
+<p><strong>2. 主循环：轮询 tail 与数据拷贝</strong></p>
 <p>Receiver 的主循环持续执行，直到所有 tokens 都接收完毕。每次循环迭代包括以下步骤：</p>
-<p>（1）轮询 tail 指针：由每组 warps 的第 0 个线程使用 ld_acquire_sys_global 轮询 channel_tail_idx，等待 Sender 更新 tail（即有新数据可用）。这里使用 acquire 语义与 Sender 的 release 语义配合，确保 tail 更新之前的所有数据写入都对 Receiver 可见。一旦检测到 cached_channel_tail_idx !&#x3D; cached_channel_head_idx，说明有新数据，将 tail 值写入 shared memory shared_channel_tail_idx[responsible_rank]，并退出轮询。</p>
-<p>（2）同步 tail 值：所有负责该源 rank 的线程通过 bar.sync 同步（使用 responsible_rank 作为 barrier ID），然后从 shared memory 读取统一的 cached_channel_tail_idx。这确保了所有 warps 看到的 tail 值一致，避免不同 warps 读取到不同的 tail 而导致数据不一致。</p>
-<p>（3）拷贝数据：计算本次需要接收的 token 数量 num_recv_tokens &#x3D; cached_channel_tail_idx - cached_channel_head_idx，然后各个 warps 并行拷贝数据：</p>
+<p>（1）<strong>轮询 tail 指针</strong>：由每组 warps 的第 0 个线程使用 <code>ld_acquire_sys_global</code> 轮询 <code>channel_tail_idx</code>，等待 Sender 更新 tail（即有新数据可用）。这里使用 acquire 语义与 Sender 的 release 语义配合，确保 tail 更新之前的所有数据写入都对 Receiver 可见。一旦检测到 <code>cached_channel_tail_idx != cached_channel_head_idx</code>，说明有新数据，将 tail 值写入 shared memory <code>shared_channel_tail_idx[responsible_rank]</code>，并退出轮询。</p>
+<p>（2）<strong>同步 tail 值</strong>：所有负责该源 rank 的线程通过 <code>bar.sync</code> 同步（使用 <code>responsible_rank</code> 作为 barrier ID），然后从 shared memory 读取统一的 <code>cached_channel_tail_idx</code>。这确保了所有 warps 看到的 tail 值一致，避免不同 warps 读取到不同的 tail 而导致数据不一致。</p>
+<p>（3）<strong>拷贝数据</strong>：计算本次需要接收的 token 数量 <code>num_recv_tokens = cached_channel_tail_idx - cached_channel_head_idx</code>，然后各个 warps 并行拷贝数据：</p>
 <ul>
-<li>Token 特征（x）：在 Hopper 架构（未定义 DISABLE_SM90_FEATURES）上，使用 TMA（Tensor Memory Accelerator）进行异步拷贝（降低寄存器压力，异步执行）。每个 warp 的一个线程负责发起 TMA 操作，将 Ring Buffer 中的数据先加载到 shared memory（TMA load），然后从 shared memory 存储到全局内存的 recv_x（TMA store）。由于 hidden_dim 可能很大，分两次 TMA 操作完成（每次处理 half_hidden_int4）。TMA 的优势是减少寄存器压力和提高带宽利用率，特别适合大块数据的搬运。在非 Hopper 架构上，退回到使用 UNROLLED_WARP_COPY 进行向量化的 warp 级拷贝，使用 ld_nc_global（non-coherent load）和 st_na_global（no-allocate store）减少 cache 污染</li>
-<li>源索引（src_idx）：所有线程并行拷贝，每个线程负责若干个 tokens，使用 ld_nc_global 从 Ring Buffer 读取，写入 recv_src_idx</li>
-<li>Expert 索引和权重（topk_idx 和 topk_weights）：所有线程并行拷贝，将 (token, topk) 的二维索引展开为一维，每个线程负责若干个元素，同样使用 ld_nc_global 读取</li>
-<li>量化缩放因子（x_scales）：如果有量化，拷贝 x_scales 到 recv_x_scales，同样的并行模式所有拷贝操作中，从 Ring Buffer 读取时使用 ld_nc_global，这是因为 Ring Buffer 中的数据只会被消费一次，不需要缓存，避免污染 L2 cache 影响其他数据的访问。</li>
+<li><strong>Token 特征（<code>x</code>）</strong>：在 Hopper 架构（未定义 <code>DISABLE_SM90_FEATURES</code>）上，使用 TMA（Tensor Memory Accelerator）进行异步拷贝（降低寄存器压力，异步执行）。每个 warp 的一个线程负责发起 TMA 操作，将 Ring Buffer 中的数据先加载到 shared memory（TMA load），然后从 shared memory 存储到全局内存的 <code>recv_x</code>（TMA store）。由于 <code>hidden_dim</code> 可能很大，分两次 TMA 操作完成（每次处理 <code>half_hidden_int4</code>）。TMA 的优势是减少寄存器压力和提高带宽利用率，特别适合大块数据的搬运。在非 Hopper 架构上，退回到使用 <code>UNROLLED_WARP_COPY</code> 进行向量化的 warp 级拷贝，使用 <code>ld_nc_global</code>（non-coherent load）和 <code>st_na_global</code>（no-allocate store）减少 cache 污染</li>
+<li><strong>源索引（<code>src_idx</code>）</strong>：所有线程并行拷贝，每个线程负责若干个 tokens，使用 <code>ld_nc_global</code> 从 Ring Buffer 读取，写入 <code>recv_src_idx</code></li>
+<li><strong>Expert 索引和权重（<code>topk_idx</code> 和 <code>topk_weights</code>）</strong>：所有线程并行拷贝，将 <code>(token, topk)</code> 的二维索引展开为一维，每个线程负责若干个元素，同样使用 <code>ld_nc_global</code> 读取</li>
+<li><strong>量化缩放因子（<code>x_scales</code>）</strong>：如果有量化，拷贝 <code>x_scales</code> 到 <code>recv_x_scales</code>，同样的并行模式</li>
 </ul>
-<p>（4）更新 head 指针：所有数据拷贝完成后，更新本地的 cached_channel_head_idx 和 total_offset（指向下一个要写入的位置）。通过 bar.sync 同步后，由最后一个 warp 的一个线程（recv_warp_id_in_rank &#x3D;&#x3D; num_recv_warps_per_rank - 1 and elect_one_sync()）使用 st_relaxed_sys_global 更新 channel_head_idx。</p>
-<p>内存序的选择：这里使用 st_relaxed_sys_global 而不是 st_release_sys_global，是因为 Receiver 更新 head 只是为了通知 Sender 可以释放 Ring Buffer 的空间，Sender 读取 head 时并不依赖 Receiver 写入的数据（Sender 只关心空间是否可用，不读取 recv_x），因此不需要 release 语义来保证数据可见性，relaxed 足够。</p>
-<p>（5）循环退出：递减 num_tokens_to_recv，如果还有 tokens 未接收，继续下一轮循环；否则退出，完成本 channel 的接收任务。</p>
-<p>Sender 和 Receiver 的协同</p>
-<p>dispatch kernel 的精妙之处在于 Sender 和 Receiver 在同一个 kernel 中并行执行，通过 Ring Buffer 进行高效的流水线通信。Sender 生产数据到 Ring Buffer，Receiver 从 Ring Buffer 消费数据，两者通过 head&#x2F;tail 指针进行流控和同步。这种设计避免了多次 kernel 启动的开销，实现了真正的”通信即计算”，将 All-to-All 通信的延迟降到了最低。</p>
-<p>整个过程中，内存序指令的精心设计确保了跨 GPU 的数据一致性：Sender 的 st_release_sys_global（tail）配合 Receiver 的 ld_acquire_sys_global（tail）形成了 acquire-release 同步，保证了数据的可见性；Receiver 的 st_relaxed_sys_global（head）只用于流控通知，不需要强同步。这种细粒度的内存序控制是高性能 P2P 通信的关键。</p>
-<p>Notify Combine函数作用与输入输出</p>
-<p>cached_notify_combine 是 combine kernel 执行前的准备工作，负责清零 Ring Buffer 的元数据区域，并对 send_head 中的空洞进行填充。与 notify_dispatch 不同，combine 不需要跨 ranks 交换元数据或动态分配张量，因为输入和输出的形状在 dispatch 阶段已经确定。因此，这里只需要完成两个任务：重置 Ring Buffer 状态，以及处理 send_head 中的缺失值。</p>
-<p>在工作流中的位置：</p>
-<p>dispatch (生成 send_head) → cached_notify_combine (清零 + 填充) → combine (Sender + Receiver)<br>输入：</p>
+<p>所有拷贝操作中，从 Ring Buffer 读取时使用 <code>ld_nc_global</code>，这是因为 Ring Buffer 中的数据只会被消费一次，不需要缓存，避免污染 L2 cache 影响其他数据的访问。</p>
+<p>（4）<strong>更新 head 指针</strong>：所有数据拷贝完成后，更新本地的 <code>cached_channel_head_idx</code> 和 <code>total_offset</code>（指向下一个要写入的位置）。通过 <code>bar.sync</code> 同步后，由最后一个 warp 的一个线程（<code>recv_warp_id_in_rank == num_recv_warps_per_rank - 1 and elect_one_sync()</code>）使用 <code>st_relaxed_sys_global</code> 更新 <code>channel_head_idx</code>。</p>
+<p><strong>内存序的选择</strong>：这里使用 <code>st_relaxed_sys_global</code> 而不是 <code>st_release_sys_global</code>，是因为 Receiver 更新 head 只是为了通知 Sender 可以释放 Ring Buffer 的空间，Sender 读取 head 时并不依赖 Receiver 写入的数据（Sender 只关心空间是否可用，不读取 <code>recv_x</code>），因此不需要 release 语义来保证数据可见性，relaxed 足够。</p>
+<p>（5）<strong>循环退出</strong>：递减 <code>num_tokens_to_recv</code>，如果还有 tokens 未接收，继续下一轮循环；否则退出，完成本 channel 的接收任务。</p>
+<hr>
+<p><strong>Sender 和 Receiver 的协同</strong></p>
+<p><code>dispatch</code> kernel 的精妙之处在于 Sender 和 Receiver 在同一个 kernel 中并行执行，通过 Ring Buffer 进行高效的流水线通信。Sender 生产数据到 Ring Buffer，Receiver 从 Ring Buffer 消费数据，两者通过 head&#x2F;tail 指针进行流控和同步。这种设计避免了多次 kernel 启动的开销，实现了真正的”通信即计算”，将 All-to-All 通信的延迟降到了最低。</p>
+<p>整个过程中，内存序指令的精心设计确保了跨 GPU 的数据一致性：Sender 的 <code>st_release_sys_global</code>（tail）配合 Receiver 的 <code>ld_acquire_sys_global</code>（tail）形成了 acquire-release 同步，保证了数据的可见性；Receiver 的 <code>st_relaxed_sys_global</code>（head）只用于流控通知，不需要强同步。这种细粒度的内存序控制是高性能 P2P 通信的关键。</p>
+<h3 id="Notify-Combine"><a href="#Notify-Combine" class="headerlink" title="Notify Combine"></a>Notify Combine</h3><p><strong>函数作用与输入输出</strong></p>
+<p><code>cached_notify_combine</code> 是 <code>combine</code> kernel 执行前的准备工作，负责清零 Ring Buffer 的元数据区域，并对 <code>send_head</code> 中的空洞进行填充。与 <code>notify_dispatch</code> 不同，<code>combine</code> 不需要跨 ranks 交换元数据或动态分配张量，因为输入和输出的形状在 <code>dispatch</code> 阶段已经确定。因此，这里只需要完成两个任务：重置 Ring Buffer 状态，以及处理 <code>send_head</code> 中的缺失值。</p>
+<p><strong>在工作流中的位置</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">dispatch (生成 send_head) → cached_notify_combine (清零 + 填充) → combine (Sender + Receiver)</span><br></pre></td></tr></table></figure>
+
+<p><strong>输入</strong>：</p>
 <ul>
-<li><p>send_head: [num_recv_tokens, num_ranks] 路由信息，由 dispatch 生成，指示每个接收到的 token 在各个源 rank 的 Ring Buffer 中的位置（-1 表示该 token 不来自该 rank）</p>
-</li>
-<li><p>num_channels: channel 数量</p>
-</li>
-<li><p>num_recv_tokens: 本地接收到的 token 总数输出：</p>
-</li>
-<li><p>清零后的 Ring Buffer 元数据区域（head&#x2F;tail 指针）</p>
-</li>
-<li><p>填充后的 send_head（将 -1 替换为”预期值”，方便 Receiver 判断）Kernel 设计</p>
-</li>
+<li><code>send_head</code>: <code>[num_recv_tokens, num_ranks]</code> 路由信息，由 <code>dispatch</code> 生成，指示每个接收到的 token 在各个源 rank 的 Ring Buffer 中的位置（-1 表示该 token 不来自该 rank）</li>
+<li><code>num_channels</code>: channel 数量</li>
+<li><code>num_recv_tokens</code>: 本地接收到的 token 总数</li>
 </ul>
-<p>Kernel 启动时使用 1 + num_channels 个 Blocks，每个 Block 包含至少 max(128, 32 * num_ranks) 个线程，确保至少有 num_ranks 个 warps。Block 0 负责清零工作，Blocks 1 ~ num_channels 负责填充 send_head。</p>
-<p>Block 0：清零 Ring Buffer 元数据</p>
-<p>Block 0 使用两次 barrier_block 进行跨 GPU 同步。第一次同步确保所有 ranks 都启动了 kernel，然后所有线程并行将本地 NVLink 缓冲区的前 num_memset_int 个 int 清零（这些区域存储了 combine 所需的 Ring Buffer 的 head&#x2F;tail 指针）。第二次同步确保所有 ranks 都完成了清零，才能继续执行后续的 combine kernel。</p>
-<p>这个清零操作是必须的，因为上一次 combine 执行后，Ring Buffer 的 head&#x2F;tail 指针可能不为 0，如果不清零，本次 combine 会从错误的位置开始读写，导致数据错误。</p>
-<p>Blocks 1 ~ num_channels：填充 send_head 的空洞</p>
-<p>除了 Block 0，其余的 Blocks 各自负责处理一个 channel 的 send_head 填充工作。每个 Block 内的 warps 按目标 rank 划分（每个 warp 对应一个目标 rank），负责填充该 channel 发送到该 rank 的所有 tokens 的 send_head 值。</p>
-<p>为什么需要填充？</p>
-<p>在 dispatch 阶段，Sender 为发送的每个 token 写入了 send_head[token_idx][rank_id]，记录该 token 在目标 rank 的 Ring Buffer 中的位置。但如果某个 token 没有发送到某个 rank，send_head 就是 -1。例如：</p>
-<p>token 索引:    0    1    2    3    4    5<br>send_head:   [10,  -1,  -1,  15,  -1,  20]<br>-1 表示该位置的 token 不需要从这个 rank 读取。但在 combine 的 Receiver 端，直接判断 -1 会引入条件分支，降低效率。因此，这里将 -1 替换为一个”占位值”：-last_head - 1，其中 last_head 是后面第一个有效 token 的 Ring Buffer 位置。</p>
-<p>填充算法：从后往前扫描</p>
+<p><strong>输出</strong>：</p>
+<ul>
+<li>清零后的 Ring Buffer 元数据区域（head&#x2F;tail 指针）</li>
+<li>填充后的 <code>send_head</code>（将 -1 替换为”预期值”，方便 Receiver 判断）</li>
+</ul>
+<hr>
+<p><strong>Kernel 设计</strong></p>
+<p>Kernel 启动时使用 <code>1 + num_channels</code> 个 Blocks，每个 Block 包含至少 <code>max(128, 32 * num_ranks)</code> 个线程，确保至少有 <code>num_ranks</code> 个 warps。Block 0 负责清零工作，Blocks 1 ~ num_channels 负责填充 <code>send_head</code>。</p>
+<p><strong>Block 0：清零 Ring Buffer 元数据</strong></p>
+<p>Block 0 使用两次 <code>barrier_block</code> 进行跨 GPU 同步。第一次同步确保所有 ranks 都启动了 kernel，然后所有线程并行将本地 NVLink 缓冲区的前 <code>num_memset_int</code> 个 int 清零（这些区域存储了 <code>combine</code> 所需的 Ring Buffer 的 head&#x2F;tail 指针）。第二次同步确保所有 ranks 都完成了清零，才能继续执行后续的 <code>combine</code> kernel。</p>
+<p>这个清零操作是必须的，因为上一次 <code>combine</code> 执行后，Ring Buffer 的 head&#x2F;tail 指针可能不为 0，如果不清零，本次 <code>combine</code> 会从错误的位置开始读写，导致数据错误。</p>
+<p><strong>Blocks 1 ~ num_channels：填充 send_head 的空洞</strong></p>
+<p>除了 Block 0，其余的 Blocks 各自负责处理一个 channel 的 <code>send_head</code> 填充工作。每个 Block 内的 warps 按目标 rank 划分（每个 warp 对应一个目标 rank），负责填充该 channel 发送到该 rank 的所有 tokens 的 <code>send_head</code> 值。</p>
+<p><strong>为什么需要填充？</strong></p>
+<p>在 <code>dispatch</code> 阶段，Sender 为发送的每个 token 写入了 <code>send_head[token_idx][rank_id]</code>，记录该 token 在目标 rank 的 Ring Buffer 中的位置。但如果某个 token 没有发送到某个 rank，<code>send_head</code> 就是 -1。例如：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">token 索引:    0    1    2    3    4    5</span><br><span class="line">send_head:   [10,  -1,  -1,  15,  -1,  20]</span><br></pre></td></tr></table></figure>
+
+<p>-1 表示该位置的 token 不需要从这个 rank 读取。但在 <code>combine</code> 的 Receiver 端，直接判断 -1 会引入条件分支，降低效率。因此，这里将 -1 替换为一个”占位值”：<code>-last_head - 1</code>，其中 <code>last_head</code> 是后面第一个有效 token 的 Ring Buffer 位置。</p>
+<p><strong>填充算法：从后往前扫描</strong></p>
 <p>算法从 token 范围的末尾向前遍历（每次处理 32 个 tokens，一个 warp 并行）：</p>
-<ul>
-<li>读取：warp 内的 32 个线程各自读取一个 token 的 send_head 值（lane 0 读最后一个，lane 31 读倒数第 32 个）</li>
-<li>广播与更新：通过 __shfl_sync，warp 内所有线程依次看到这 32 个值。遇到正值时，所有线程更新 last_head；遇到 -1 时，对应的线程计算 expected_head &#x3D; -last_head - 1</li>
-<li>写回：原本是 -1 的位置，用计算出的 expected_head 覆盖为什么从后往前？ 因为需要让 last_head 指向”后面第一个有效位置”。如果从前往后，last_head 就是”前面的位置”，语义就反了。</li>
-</ul>
-<p>填充后的效果</p>
-<p>继续上面的例子，假设填充后：</p>
-<p>token 索引:    0    1     2     3    4     5<br>send_head:   [10, -16,  -16,  15, -21,  20]</p>
-<ul>
-<li>token 1, 2 的值变成 -16，表示”后面第一个有效位置是 15”（-(-16) - 1 &#x3D; 15）</li>
-<li>token 4 的值变成 -21，表示”后面第一个有效位置是 20”（-(-21) - 1 &#x3D; 20）这样 Receiver 可以通过符号快速判断：正值直接读取，负值跳过（且能推断出上下文信息）。</li>
-</ul>
-<p>并行策略</p>
-<p>整个填充过程是三级并行：多个 Blocks 处理不同 channels，每个 Block 内的多个 warps 处理不同 ranks，每个 warp 的 32 个线程处理 32 个 tokens。使用 __shfl_sync 在 warp 内交换数据，无需 shared memory，减少了内存访问开销。</p>
-<p>Combine之Sender函数作用与输入输出</p>
-<p>combine kernel 负责将 expert 的输出结果发送回原始的 rank，完成 MoE All-to-All 通信的”返程”。与 dispatch 类似，combine 也在一个 kernel 中同时实现了 Sender 和 Receiver 功能，通过 Ring Buffer 进行流水线通信。</p>
-<p>在工作流中的位置：</p>
-<p>dispatch (All-to-All 发送) → Expert 计算 → combine (All-to-All 返回)<br>输入（Sender 视角）：</p>
-<ul>
-<li><p>x: [num_recv_tokens, hidden_dim] expert 的输出结果（就是 dispatch 的 recv_x 经过 expert 处理后的结果）</p>
-</li>
-<li><p>src_idx: [num_recv_tokens] 源索引，记录每个 token 原本来自哪个 rank 的哪个位置（由 dispatch 生成）</p>
-</li>
-<li><p>topk_weights: [num_recv_tokens, num_topk] expert 权重（由 dispatch 传递过来）</p>
-</li>
-<li><p>rank_prefix_matrix, channel_prefix_matrix: layout 信息，用于任务划分输出（Sender 视角）：</p>
-</li>
-<li><p>通过 Ring Buffer 发送 expert 输出到各个源 ranksKernel 设计与任务划分</p>
-</li>
-</ul>
-<p>Kernel 启动配置与 dispatch 相同：num_sms 个 Blocks（必须是偶数），每个 Block 768 个线程，偶数 Blocks 作为 Sender，奇数 Blocks 作为 Receiver，clusterDim.x &#x3D; 2。</p>
-<p>Sender 的任务划分：</p>
-<ul>
-<li>Block 级：每个 Sender Block 负责一个 channel 的发送任务</li>
-<li>Warp 级：24 个 warps 按目标 rank 划分，每组 24 &#x2F; num_ranks 个 warps 负责向一个 rank 发送。与 dispatch 不同的是，这里使用了轮转分配：send_rank_id &#x3D; (responsible_channel + send_warp_id) % num_ranks，这样可以让不同 channels 的 warps 交错地访问不同 ranks，提高 P2P 访问的负载均衡</li>
-<li>Thread 级：warp 内的 32 个线程协作完成数据拷贝Ring Buffer 内存布局</li>
-</ul>
-<p>combine 的 Ring Buffer 布局比 dispatch 更简单，因为不需要传递路由信息（send_head 已经记录了路由），只需要传递数据：</p>
-<ul>
-<li><p>Per-Channel 元数据（每个 (channel, rank) 对一份）：</p>
-</li>
-<li><p>channel_head_idx: Ring Buffer 的 head 指针，由 Receiver 更新</p>
-</li>
-<li><p>channel_tail_idx: Ring Buffer 的 tail 指针，由 Sender 更新</p>
-</li>
-<li><p>Per-Channel 数据缓冲区（每个 (channel, rank) 对一份，大小为 num_recv_buffer_tokens 个 slots）：</p>
-</li>
-<li><p>channel_x_buffers: [num_recv_buffer_tokens, hidden_dim] expert 输出数据</p>
-</li>
-<li><p>channel_src_idx_buffers: [num_recv_buffer_tokens] 源索引（Sender 发送但 Receiver 实际不使用）</p>
-</li>
-<li><p>channel_topk_weights_buffers: [num_recv_buffer_tokens, num_topk] expert 权重（该功能实际上是可选的，一般combine应该用不上）</p>
-</li>
-</ul>
-<p>注意与 dispatch 的区别：没有 topk_idx（不需要路由信息），没有 x_scales（expert 输出通常不是量化的），没有 start&#x2F;end_offset（Receiver 知道写入位置）。</p>
-<p>Sender 工作流程</p>
 <ol>
-<li>计算任务范围</li>
+<li><strong>读取</strong>：warp 内的 32 个线程各自读取一个 token 的 <code>send_head</code> 值（lane 0 读最后一个，lane 31 读倒数第 32 个）</li>
+<li><strong>广播与更新</strong>：通过 <code>__shfl_sync</code>，warp 内所有线程依次看到这 32 个值。遇到正值时，所有线程更新 <code>last_head</code>；遇到 -1 时，对应的线程计算 <code>expected_head = -last_head - 1</code></li>
+<li><strong>写回</strong>：原本是 -1 的位置，用计算出的 <code>expected_head</code> 覆盖</li>
 </ol>
-<p>每个 Sender Block 需要确定向目标 rank 发送哪些 tokens。这些 tokens 是本地 rank 在 dispatch 阶段接收到的、属于目标 rank 的 tokens（即它们原本来自目标 rank，现在要返回）。</p>
-<p>通过 rank_prefix_matrix 和 channel_prefix_matrix 计算：</p>
+<p><strong>为什么从后往前？</strong> 因为需要让 <code>last_head</code> 指向”后面第一个有效位置”。如果从前往后，<code>last_head</code> 就是”前面的位置”，语义就反了。</p>
+<p><strong>填充后的效果</strong></p>
+<p>继续上面的例子，假设填充后：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">token 索引:    0    1     2     3    4     5</span><br><span class="line">send_head:   [10, -16,  -16,  15, -21,  20]</span><br></pre></td></tr></table></figure>
+
 <ul>
-<li>rank_offset: 目标 rank 在本地 x 中的起始位置</li>
-<li>channel_offset: 本 channel 负责的、发送给目标 rank 的 tokens 在该 rank 的所有 tokens 中的偏移</li>
-<li>token_start_idx, token_end_idx: 本 channel 在 x 中的 token 范围例如，如果本地接收了 100 个 tokens，其中 tokens 0-29 来自 rank 0，tokens 30-69 来自 rank 1，tokens 70-99 来自 rank 2。某个 channel 负责向 rank 1 发送，并且它负责该 rank 的 tokens 10-19（在 rank 1 的 40 个 tokens 中的第 10-19 个），那么它实际发送的是 x[40:50]（30 + 10 到 30 + 20）。</li>
+<li>token 1, 2 的值变成 -16，表示”后面第一个有效位置是 15”（<code>-(-16) - 1 = 15</code>）</li>
+<li>token 4 的值变成 -21，表示”后面第一个有效位置是 20”（<code>-(-21) - 1 = 20</code>）</li>
 </ul>
-<ol start="2">
-<li>主循环：流控与数据发送</li>
+<p>这样 Receiver 可以通过符号快速判断：正值直接读取，负值跳过（且能推断出上下文信息）。</p>
+<p><strong>并行策略</strong></p>
+<p>整个填充过程是三级并行：多个 Blocks 处理不同 channels，每个 Block 内的多个 warps 处理不同 ranks，每个 warp 的 32 个线程处理 32 个 tokens。使用 <code>__shfl_sync</code> 在 warp 内交换数据，无需 shared memory，减少了内存访问开销。</p>
+<h3 id="Combine之Sender"><a href="#Combine之Sender" class="headerlink" title="Combine之Sender"></a>Combine之Sender</h3><p><strong>函数作用与输入输出</strong></p>
+<p><code>combine</code> kernel 负责将 expert 的输出结果发送回原始的 rank，完成 MoE All-to-All 通信的”返程”。与 <code>dispatch</code> 类似，<code>combine</code> 也在一个 kernel 中同时实现了 Sender 和 Receiver 功能，通过 Ring Buffer 进行流水线通信。</p>
+<p><strong>在工作流中的位置</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">dispatch (All-to-All 发送) → Expert 计算 → combine (All-to-All 返回)</span><br></pre></td></tr></table></figure>
+
+<p><strong>输入</strong>（Sender 视角）：</p>
+<ul>
+<li><code>x</code>: <code>[num_recv_tokens, hidden_dim]</code> expert 的输出结果（就是 <code>dispatch</code> 的 <code>recv_x</code> 经过 expert 处理后的结果）</li>
+<li><code>src_idx</code>: <code>[num_recv_tokens]</code> 源索引，记录每个 token 原本来自哪个 rank 的哪个位置（由 <code>dispatch</code> 生成）</li>
+<li><code>topk_weights</code>: <code>[num_recv_tokens, num_topk]</code> expert 权重（由 <code>dispatch</code> 传递过来）</li>
+<li><code>rank_prefix_matrix</code>, <code>channel_prefix_matrix</code>: layout 信息，用于任务划分</li>
+</ul>
+<p><strong>输出</strong>（Sender 视角）：</p>
+<ul>
+<li>通过 Ring Buffer 发送 expert 输出到各个源 ranks</li>
+</ul>
+<hr>
+<p><strong>Kernel 设计与任务划分</strong></p>
+<p>Kernel 启动配置与 <code>dispatch</code> 相同：<code>num_sms</code> 个 Blocks（必须是偶数），每个 Block 768 个线程，偶数 Blocks 作为 Sender，奇数 Blocks 作为 Receiver，<code>clusterDim.x = 2</code>。</p>
+<p><strong>Sender 的任务划分</strong>：</p>
+<ul>
+<li><strong>Block 级</strong>：每个 Sender Block 负责一个 channel 的发送任务</li>
+<li><strong>Warp 级</strong>：24 个 warps 按目标 rank 划分，每组 <code>24 / num_ranks</code> 个 warps 负责向一个 rank 发送。与 <code>dispatch</code> 不同的是，这里使用了轮转分配：<code>send_rank_id = (responsible_channel + send_warp_id) % num_ranks</code>，这样可以让不同 channels 的 warps 交错地访问不同 ranks，提高 P2P 访问的负载均衡</li>
+<li><strong>Thread 级</strong>：warp 内的 32 个线程协作完成数据拷贝</li>
+</ul>
+<hr>
+<p><strong>Ring Buffer 内存布局</strong></p>
+<p><code>combine</code> 的 Ring Buffer 布局比 <code>dispatch</code> 更简单，因为不需要传递路由信息（<code>send_head</code> 已经记录了路由），只需要传递数据：</p>
+<ol>
+<li><strong>Per-Channel 元数据</strong>（每个 <code>(channel, rank)</code> 对一份）：</li>
 </ol>
-<p>Sender 的主循环与 dispatch 类似，但数据来源和内容不同：</p>
-<p>（1）流控检查：计算本批次发送的 token 数量 num_round_tokens &#x3D; min(num_max_send_tokens, 剩余 tokens)，然后轮询 channel_head_idx，确保 Ring Buffer 有足够空间容纳本批次数据。</p>
-<p>（2）批量拷贝数据：所有负责该目标 rank 的 warps 并行拷贝 num_round_tokens 个 tokens：</p>
 <ul>
-<li>Expert 输出（x）：使用 UNROLLED_WARP_COPY 从 x[token_idx + i] 拷贝到 Ring Buffer 的 dst_slot_idx 位置，使用 ld_nc_global（从 x 读取，expert 输出不需要缓存）和 st_na_global（写入 Ring Buffer，避免 cache 污染）</li>
-<li>源索引（src_idx）：每个 warp 的一个线程拷贝 src_idx[token_idx + i] 到 Ring Buffer，虽然 combine 的 Receiver 不使用这个值。</li>
-<li>Expert 权重（topk_weights）：前 num_topk 个线程并行拷贝 topk_weights[token_idx + i] 到 Ring Buffer（3）提交：所有负责该目标 rank 的 warps 通过 bar.sync 同步（barrier ID 使用 send_rank_id），确保所有数据拷贝完成后，由第一个 warp 的一个线程使用 st_release_sys_global 更新 channel_tail_idx。Release 语义保证了所有数据写入对 Receiver 可见。</li>
+<li><code>channel_head_idx</code>: Ring Buffer 的 head 指针，由 Receiver 更新</li>
+<li><code>channel_tail_idx</code>: Ring Buffer 的 tail 指针，由 Sender 更新</li>
 </ul>
-<p>（4）循环继续：更新 token_idx 和 current_channel_tail_idx，继续下一批次，直到所有 tokens 发送完毕。</p>
-<p>与 Dispatch Sender 的对比，combine 使用轮转分配（(channel + warp) % num_ranks），dispatch 使用固定分配（warp &#x2F; warps_per_rank），不知道为什么。</p>
-<p>Combine之ReceiverReceiver 的特殊设计</p>
-<p>combine 的 Receiver 与 dispatch 的 Receiver 有本质区别：dispatch 是简单的数据拷贝（从 Ring Buffer 拷贝到 recv_x），而 combine 需要进行数据 reduction——将来自多个 ranks 的 expert 输出累加，并加上 bias。这种计算密集型的特性导致了完全不同的设计。</p>
-<p>Warp 角色划分</p>
-<p>combine Receiver 的 768 个线程（24 个 warps）被划分为两种角色：</p>
+<ol>
+<li><strong>Per-Channel 数据缓冲区</strong>（每个 <code>(channel, rank)</code> 对一份，大小为 <code>num_recv_buffer_tokens</code> 个 slots）：</li>
+</ol>
 <ul>
-<li><p>Head Updater Warp（Warp 0，线程 0-31）：专门负责轮询 tail 指针、计算所有 receiver warps 的最小 head、并更新远端的 head 指针。这个 warp 不参与实际的数据处理</p>
-</li>
-<li><p>Receiver Warps（Warps 1-23，线程 32-767）：负责读取数据、执行 reduction、写回结果这种分工的真正原因是 combine 的多对多访问模式：</p>
-</li>
-<li><p>Dispatch Receiver：每个 warp 只从一个固定的源 rank 接收数据，只需要管理一个 rank 的 head&#x2F;tail</p>
-</li>
-<li><p>Combine Receiver：每个 warp 处理的每个 token 可能来自多个不同的源 ranks（通过 send_head 确定），需要同时管理所有 num_ranks 个 ranks 的 head&#x2F;tail如果让每个 Receiver Warp 自己管理所有 ranks 的 head&#x2F;tail，会导致：</p>
-</li>
-<li><p>重复轮询：23 个 warps 都在轮询同样的 num_ranks 个 tails，浪费 P2P 带宽</p>
-</li>
-<li><p>Head 更新冲突：多个 warps 可能同时尝试更新同一个 rank 的 head，需要复杂的同步协调因此，专门的 Head Updater Warp 集中负责：</p>
-</li>
-<li><p>集中轮询：只用一个 warp（32 个线程对应 num_ranks 个 ranks）轮询所有 tails，避免重复访问</p>
-</li>
-<li><p>协调更新：收集所有 Receiver Warps 的本地 head，计算每个 rank 的最小值（所有 warps 都已消费到的位置），统一更新远端，避免竞争这是多对多通信模式导致的必然设计选择。</p>
-</li>
+<li><code>channel_x_buffers</code>: <code>[num_recv_buffer_tokens, hidden_dim]</code> expert 输出数据</li>
+<li><code>channel_src_idx_buffers</code>: <code>[num_recv_buffer_tokens]</code> 源索引（Sender 发送但 Receiver 实际不使用）</li>
+<li><code>channel_topk_weights_buffers</code>: <code>[num_recv_buffer_tokens, num_topk]</code> expert 权重（该功能实际上是可选的，一般combine应该用不上）</li>
 </ul>
-<p>Shared Memory 设计</p>
+<p>注意与 <code>dispatch</code> 的区别：没有 <code>topk_idx</code>（不需要路由信息），没有 <code>x_scales</code>（expert 输出通常不是量化的），没有 <code>start/end_offset</code>（Receiver 知道写入位置）。</p>
+<hr>
+<p><strong>Sender 工作流程</strong></p>
+<p><strong>1. 计算任务范围</strong></p>
+<p>每个 Sender Block 需要确定向目标 rank 发送哪些 tokens。这些 tokens 是本地 rank 在 <code>dispatch</code> 阶段接收到的、属于目标 rank 的 tokens（即它们原本来自目标 rank，现在要返回）。</p>
+<p>通过 <code>rank_prefix_matrix</code> 和 <code>channel_prefix_matrix</code> 计算：</p>
+<ul>
+<li><code>rank_offset</code>: 目标 rank 在本地 <code>x</code> 中的起始位置</li>
+<li><code>channel_offset</code>: 本 channel 负责的、发送给目标 rank 的 tokens 在该 rank 的所有 tokens 中的偏移</li>
+<li><code>token_start_idx</code>, <code>token_end_idx</code>: 本 channel 在 <code>x</code> 中的 token 范围</li>
+</ul>
+<p>例如，如果本地接收了 100 个 tokens，其中 tokens 0-29 来自 rank 0，tokens 30-69 来自 rank 1，tokens 70-99 来自 rank 2。某个 channel 负责向 rank 1 发送，并且它负责该 rank 的 tokens 10-19（在 rank 1 的 40 个 tokens 中的第 10-19 个），那么它实际发送的是 <code>x[40:50]</code>（30 + 10 到 30 + 20）。</p>
+<p><strong>2. 主循环：流控与数据发送</strong></p>
+<p>Sender 的主循环与 <code>dispatch</code> 类似，但数据来源和内容不同：</p>
+<p>（1）<strong>流控检查</strong>：计算本批次发送的 token 数量 <code>num_round_tokens = min(num_max_send_tokens, 剩余 tokens)</code>，然后轮询 <code>channel_head_idx</code>，确保 Ring Buffer 有足够空间容纳本批次数据。</p>
+<p>（2）<strong>批量拷贝数据</strong>：所有负责该目标 rank 的 warps 并行拷贝 <code>num_round_tokens</code> 个 tokens：</p>
+<ul>
+<li><strong>Expert 输出（<code>x</code>）</strong>：使用 <code>UNROLLED_WARP_COPY</code> 从 <code>x[token_idx + i]</code> 拷贝到 Ring Buffer 的 <code>dst_slot_idx</code> 位置，使用 <code>ld_nc_global</code>（从 <code>x</code> 读取，expert 输出不需要缓存）和 <code>st_na_global</code>（写入 Ring Buffer，避免 cache 污染）</li>
+<li><strong>源索引（<code>src_idx</code>）</strong>：每个 warp 的一个线程拷贝 <code>src_idx[token_idx + i]</code> 到 Ring Buffer，虽然 <code>combine</code> 的 Receiver 不使用这个值。</li>
+<li><strong>Expert 权重（<code>topk_weights</code>）</strong>：前 <code>num_topk</code> 个线程并行拷贝 <code>topk_weights[token_idx + i]</code> 到 Ring Buffer</li>
+</ul>
+<p>（3）<strong>提交</strong>：所有负责该目标 rank 的 warps 通过 <code>bar.sync</code> 同步（barrier ID 使用 <code>send_rank_id</code>），确保所有数据拷贝完成后，由第一个 warp 的一个线程使用 <code>st_release_sys_global</code> 更新 <code>channel_tail_idx</code>。Release 语义保证了所有数据写入对 Receiver 可见。</p>
+<p>（4）<strong>循环继续</strong>：更新 <code>token_idx</code> 和 <code>current_channel_tail_idx</code>，继续下一批次，直到所有 tokens 发送完毕。</p>
+<hr>
+<p><strong>与 Dispatch Sender 的对比</strong>，<code>combine</code> 使用轮转分配（<code>(channel + warp) % num_ranks</code>），<code>dispatch</code> 使用固定分配（<code>warp / warps_per_rank</code>），不知道为什么。</p>
+<h3 id="Combine之Receiver"><a href="#Combine之Receiver" class="headerlink" title="Combine之Receiver"></a>Combine之Receiver</h3><p><strong>Receiver 的特殊设计</strong></p>
+<p><code>combine</code> 的 Receiver 与 <code>dispatch</code> 的 Receiver 有本质区别：<code>dispatch</code> 是简单的数据拷贝（从 Ring Buffer 拷贝到 <code>recv_x</code>），而 <code>combine</code> 需要进行<strong>数据 reduction</strong>——将来自多个 ranks 的 expert 输出累加，并加上 bias。这种计算密集型的特性导致了完全不同的设计。</p>
+<p><strong>Warp 角色划分</strong></p>
+<p><code>combine</code> Receiver 的 768 个线程（24 个 warps）被划分为两种角色：</p>
+<ol>
+<li><strong>Head Updater Warp</strong>（Warp 0，线程 0-31）：专门负责轮询 tail 指针、计算所有 receiver warps 的最小 head、并更新远端的 head 指针。这个 warp 不参与实际的数据处理</li>
+<li><strong>Receiver Warps</strong>（Warps 1-23，线程 32-767）：负责读取数据、执行 reduction、写回结果</li>
+</ol>
+<p>这种分工的真正原因是 <strong><code>combine</code> 的多对多访问模式</strong>：</p>
+<ul>
+<li><strong>Dispatch Receiver</strong>：每个 warp 只从<strong>一个固定的源 rank</strong> 接收数据，只需要管理一个 rank 的 head&#x2F;tail</li>
+<li><strong>Combine Receiver</strong>：每个 warp 处理的每个 token 可能来自<strong>多个不同的源 ranks</strong>（通过 <code>send_head</code> 确定），需要同时管理<strong>所有 <code>num_ranks</code> 个 ranks</strong> 的 head&#x2F;tail</li>
+</ul>
+<p>如果让每个 Receiver Warp 自己管理所有 ranks 的 head&#x2F;tail，会导致：</p>
+<ul>
+<li><strong>重复轮询</strong>：23 个 warps 都在轮询同样的 <code>num_ranks</code> 个 tails，浪费 P2P 带宽</li>
+<li><strong>Head 更新冲突</strong>：多个 warps 可能同时尝试更新同一个 rank 的 head，需要复杂的同步协调</li>
+</ul>
+<p>因此，专门的 Head Updater Warp 集中负责：</p>
+<ol>
+<li><strong>集中轮询</strong>：只用一个 warp（32 个线程对应 <code>num_ranks</code> 个 ranks）轮询所有 tails，避免重复访问</li>
+<li><strong>协调更新</strong>：收集所有 Receiver Warps 的本地 head，计算每个 rank 的最小值（所有 warps 都已消费到的位置），统一更新远端，避免竞争</li>
+</ol>
+<p>这是<strong>多对多通信模式</strong>导致的必然设计选择。</p>
+<hr>
+<p><strong>Shared Memory 设计</strong></p>
 <p>Receiver 使用 shared memory 在 warps 之间协调工作：</p>
 <ul>
-<li>warp_channel_head_idx[num_recv_warps][kNumRanks]: 每个 warp 对每个源 rank 的本地 head 位置（记录该 warp 已经消费到哪里）</li>
-<li>channel_tail_idx[kNumRanks]: 每个源 rank 的 tail 位置（由 Head Updater 更新，Receiver Warps 读取）</li>
-<li>warp_retired[num_recv_warps]: 标记每个 warp 是否已经完成所有 tokens 的处理Head Updater Warp 工作流程</li>
+<li><code>warp_channel_head_idx[num_recv_warps][kNumRanks]</code>: 每个 warp 对每个源 rank 的本地 head 位置（记录该 warp 已经消费到哪里）</li>
+<li><code>channel_tail_idx[kNumRanks]</code>: 每个源 rank 的 tail 位置（由 Head Updater 更新，Receiver Warps 读取）</li>
+<li><code>warp_retired[num_recv_warps]</code>: 标记每个 warp 是否已经完成所有 tokens 的处理</li>
 </ul>
+<hr>
+<p><strong>Head Updater Warp 工作流程</strong></p>
 <p>Head Updater Warp 运行一个持续的循环，直到所有 Receiver Warps 都标记为 retired：</p>
-<ul>
-<li>检查退休状态：遍历所有 Receiver Warps 的 warp_retired 标志，如果全部为 true，退出循环</li>
-<li>轮询 tail：每个 lane（对应一个源 rank）使用 ld_acquire_sys_global 轮询该 rank 的 channel_tail_idx_ptr（远端 Ring Buffer 的 tail 指针），将新值写入 shared memory 的 channel_tail_idx[lane_id]。Acquire 语义确保 tail 更新之前的数据写入对本地可见</li>
-<li>计算最小 head：遍历所有未退休的 Receiver Warps，找到每个 rank 的最小 head（min(warp_channel_head_idx[i][lane_id])）。最小 head 表示所有 warps 都已经消费到这个位置，可以安全地释放给 Sender</li>
-<li>更新远端 head：如果最小 head 比上次更新的 last_head 大，使用 st_relaxed_sys_global 更新 channel_head_idx_ptr（远端 Ring Buffer 的 head 指针）。Relaxed 足够，因为这只是流控信息，不涉及数据依赖这个设计保证了及时的流控反馈，避免 Senders 因为 Ring Buffer 满而阻塞。</li>
-</ul>
-<p>Receiver Warps 工作流程</p>
-<p>每个 Receiver Warp（Warps 1-23）独立处理本 channel 的一部分 tokens：</p>
 <ol>
-<li>初始化 Ring Buffer 指针</li>
+<li><strong>检查退休状态</strong>：遍历所有 Receiver Warps 的 <code>warp_retired</code> 标志，如果全部为 true，退出循环</li>
+<li><strong>轮询 tail</strong>：每个 lane（对应一个源 rank）使用 <code>ld_acquire_sys_global</code> 轮询该 rank 的 <code>channel_tail_idx_ptr</code>（远端 Ring Buffer 的 tail 指针），将新值写入 shared memory 的 <code>channel_tail_idx[lane_id]</code>。Acquire 语义确保 tail 更新之前的数据写入对本地可见</li>
+<li><strong>计算最小 head</strong>：遍历所有未退休的 Receiver Warps，找到每个 rank 的最小 head（<code>min(warp_channel_head_idx[i][lane_id])</code>）。最小 head 表示所有 warps 都已经消费到这个位置，可以安全地释放给 Sender</li>
+<li><strong>更新远端 head</strong>：如果最小 head 比上次更新的 <code>last_head</code> 大，使用 <code>st_relaxed_sys_global</code> 更新 <code>channel_head_idx_ptr</code>（远端 Ring Buffer 的 head 指针）。Relaxed 足够，因为这只是流控信息，不涉及数据依赖</li>
 </ol>
-<p>每个 warp 需要访问所有源 ranks 的 Ring Buffers（因为一个 token 可能来自多个 ranks 的 expert 输出）。为每个源 rank 初始化 channel_x_buffers[i] 和 channel_topk_weights_buffers[i]，指向该 rank 的 NVLink 缓冲区中对应本 channel 的数据区域。</p>
-<ol start="2">
-<li>遍历 tokens</li>
-</ol>
-<p>每个 warp 以 stride 为 num_recv_warps - 1（23）遍历本 channel 的 tokens：token_idx &#x3D; token_start_idx + recv_warp_id - 1; token_idx   token_end_idx; token_idx +&#x3D; 23。Warp 1 处理 token 0, 23, 46…，Warp 2 处理 token 1, 24, 47…，以此类推。</p>
-<ol start="3">
-<li>读取 send_head 确定数据来源</li>
-</ol>
-<p>对于每个 token，前 num_ranks 个 lanes 并行读取 send_head[token_idx * num_ranks + lane_id]，得到该 token 从各个源 ranks 的 Ring Buffer 中的位置（expected_head）。如果 expected_head  &#x3D; 0，表示需要从该 rank 读取数据；如果 expected_head   0，表示该 token 不来自该 rank（根据 cached_notify_combine 的填充规则，负值的绝对值减一是预期位置，但在这里只用于判断有效性）。</p>
-<p>为什么 send_head 指向的位置一定有对应的数据？这是 DeepEP 最精妙的对称设计：</p>
+<p>这个设计保证了及时的流控反馈，避免 Senders 因为 Ring Buffer 满而阻塞。</p>
+<hr>
+<p><strong>Receiver Warps 工作流程</strong></p>
+<p>每个 Receiver Warp（Warps 1-23）独立处理本 channel 的一部分 tokens：</p>
+<p><strong>1. 初始化 Ring Buffer 指针</strong></p>
+<p>每个 warp 需要访问所有源 ranks 的 Ring Buffers（因为一个 token 可能来自多个 ranks 的 expert 输出）。为每个源 rank 初始化 <code>channel_x_buffers[i]</code> 和 <code>channel_topk_weights_buffers[i]</code>，指向该 rank 的 NVLink 缓冲区中对应本 channel 的数据区域。</p>
+<p><strong>2. 遍历 tokens</strong></p>
+<p>每个 warp 以 stride 为 <code>num_recv_warps - 1</code>（23）遍历本 channel 的 tokens：<code>token_idx = token_start_idx + recv_warp_id - 1; token_idx &lt; token_end_idx; token_idx += 23</code>。Warp 1 处理 token 0, 23, 46…，Warp 2 处理 token 1, 24, 47…，以此类推。</p>
+<p><strong>3. 读取 send_head 确定数据来源</strong></p>
+<p>对于每个 token，前 <code>num_ranks</code> 个 lanes 并行读取 <code>send_head[token_idx * num_ranks + lane_id]</code>，得到该 token 从各个源 ranks 的 Ring Buffer 中的位置（<code>expected_head</code>）。如果 <code>expected_head &gt;= 0</code>，表示需要从该 rank 读取数据；如果 <code>expected_head &lt; 0</code>，表示该 token 不来自该 rank（根据 <code>cached_notify_combine</code> 的填充规则，负值的绝对值减一是预期位置，但在这里只用于判断有效性）。</p>
+<p><strong>为什么 send_head 指向的位置一定有对应的数据？这是 DeepEP 最精妙的对称设计：</strong></p>
 <ul>
-<li><p>Dispatch 阶段（Rank i → Rank j）：Rank i 向 Rank j 发送 n 个 tokens，这些 tokens 被写入 Rank j 的 Ring Buffer 的位置 P₁, P₂, …, Pₙ。send_head[token_in_j][i] &#x3D; Pₖ 记录了”这个 token 是从 Rank i 的 Ring Buffer 位置 Pₖ 接收的”</p>
-</li>
-<li><p>Combine 阶段（Rank j → Rank i，镜像返回）：Rank j 把这 n 个 tokens（经过 expert 处理后）返回给 Rank i。关键在于，返回时写入到 Rank i 的 Ring Buffer 的完全相同的位置 P₁, P₂, …, Pₙ。Rank i 通过 send_head[token][j] &#x3D; Pₖ 就知道应该去 Rank j 的 Ring Buffer 位置 Pₖ 读取对称性的保证：每对 ranks (i, j) 之间：</p>
-</li>
-<li><p>数量相同：dispatch 发送多少 tokens，combine 就返回多少</p>
-</li>
-<li><p>顺序相同：按照相同的 channel 划分和遍历顺序</p>
-</li>
-<li><p>位置复用：使用完全相同的 Ring Buffer slots这种对称设计使得 send_head 在 dispatch 阶段记录的位置，在 combine 阶段天然就是正确的读取位置，实现了零开销的路由。Ring Buffer 被高效地复用于双向通信，无需额外的路由表或地址转换。</p>
-</li>
+<li><strong>Dispatch 阶段</strong>（Rank i → Rank j）：Rank i 向 Rank j 发送 n 个 tokens，这些 tokens 被写入 Rank j 的 Ring Buffer 的位置 P₁, P₂, …, Pₙ。<code>send_head[token_in_j][i] = Pₖ</code> 记录了”这个 token 是从 Rank i 的 Ring Buffer 位置 Pₖ 接收的”</li>
+<li><strong>Combine 阶段</strong>（Rank j → Rank i，镜像返回）：Rank j 把这 n 个 tokens（经过 expert 处理后）返回给 Rank i。关键在于，返回时写入到 Rank i 的 Ring Buffer 的<strong>完全相同的位置</strong> P₁, P₂, …, Pₙ。Rank i 通过 <code>send_head[token][j] = Pₖ</code> 就知道应该去 Rank j 的 Ring Buffer 位置 Pₖ 读取</li>
 </ul>
-<ol start="4">
-<li>轮询等待数据就绪</li>
+<p><strong>对称性的保证</strong>：每对 ranks (i, j) 之间：</p>
+<ol>
+<li><strong>数量相同</strong>：dispatch 发送多少 tokens，combine 就返回多少</li>
+<li><strong>顺序相同</strong>：按照相同的 channel 划分和遍历顺序</li>
+<li><strong>位置复用</strong>：使用完全相同的 Ring Buffer slots</li>
 </ol>
-<p>使用 __any_sync 检查是否有任何 lane 的 channel_tail_idx[lane_id]  &#x3D; expected_head and expected_head  &#x3D; 0。如果为 true，说明至少有一个 rank 的数据还未就绪（tail 还没到 expected_head），继续轮询。这个等待是必须的，因为 Receiver 可能比 Sender 更快，需要等待数据写入完成。</p>
-<ol start="5">
-<li>确定有效 ranks 和 slot 索引</li>
-</ol>
-<p>通过 __shfl_sync 在 warp 内广播各个 lanes 的 expected_head 值。遍历所有 ranks，如果 expected_head_i  &#x3D; 0，将该 rank 加入 topk_ranks 数组，并计算 Ring Buffer 中的 slot 索引 slot_indices[num_topk_ranks++] &#x3D; expected_head_i % num_recv_buffer_tokens。最终得到 num_topk_ranks 个有效的源 ranks（通常等于该 token 的 num_topk，即路由到的 experts 数量）。</p>
-<ol start="6">
-<li>数据 Reduction</li>
-</ol>
-<p>对于 hidden_dim 的每个元素（以 int4 为单位，32 个线程并行处理），执行以下步骤：</p>
-<p>（1）读取 bias：从 bias_0 和 bias_1 读取当前 token 的 bias 值（如果有），转换为 float</p>
-<p>（2）读取 expert 输出：从所有有效 ranks 的 Ring Buffers 读取数据（ld_nc_global，避免 cache 污染），存储在 recv_value_int4[j] 中</p>
-<p>（3）累加 bias：将 bias_0 和 bias_1 累加到 values 数组中</p>
-<p>（4）累加 expert 输出：遍历所有有效 ranks，将它们的 expert 输出累加到 values 中。这里在 float 精度下进行累加，避免低精度（如 fp16）累加的数值误差</p>
-<p>（5）类型转换：将累加结果转换回原始数据类型（dtype_t，可能是 fp16 或 bf16）</p>
-<p>（6）写回结果：在 Hopper 架构上，使用 TMA 将结果写入 recv_x。TMA 分 8 个 stages 进行流水线操作（tma_store_wait kNumStages - 1 () 确保前面的 stages 完成），先写入 shared memory 的 tma_buffer，再通过 tma_store_1d 异步拷贝到全局内存。非 Hopper 架构直接写入全局内存。</p>
-<ol start="7">
-<li>Reduction topk_weights（可选）</li>
-</ol>
-<p>前 num_topk 个 lanes 并行累加所有有效 ranks 的 topk_weights，写入 recv_topk_weights。这是因为一个 token 可能被路由到多个 experts，每个 expert 都有一个权重，最终需要将这些权重累加（或者根据具体的 MoE 算法进行其他操作）。</p>
-<ol start="8">
-<li>更新本地 head</li>
-</ol>
-<p>更新 warp_channel_head_idx[recv_warp_id][lane_id]：如果 expected_head  &#x3D; 0（有效 token），更新为 expected_head + 1（下一个位置）；如果 expected_head   0（无效 token），更新为 -expected_head - 1（从填充值还原出预期位置）。Head Updater Warp 会读取这些值来计算最小 head。</p>
-<ol start="9">
-<li>标记退休</li>
-</ol>
-<p>当 warp 处理完所有 tokens 后，通过 warp_retired[recv_warp_id] &#x3D; true 标记自己已退休，通知 Head Updater Warp。</p>
-<p>关键技术：TMA 流水线</p>
+<p>这种对称设计使得 <code>send_head</code> 在 dispatch 阶段记录的位置，在 combine 阶段天然就是正确的读取位置，实现了<strong>零开销的路由</strong>。Ring Buffer 被高效地复用于双向通信，无需额外的路由表或地址转换。</p>
+<p><strong>4. 轮询等待数据就绪</strong></p>
+<p>使用 <code>__any_sync</code> 检查是否有任何 lane 的 <code>channel_tail_idx[lane_id] &lt;= expected_head and expected_head &gt;= 0</code>。如果为 true，说明至少有一个 rank 的数据还未就绪（tail 还没到 expected_head），继续轮询。这个等待是必须的，因为 Receiver 可能比 Sender 更快，需要等待数据写入完成。</p>
+<p><strong>5. 确定有效 ranks 和 slot 索引</strong></p>
+<p>通过 <code>__shfl_sync</code> 在 warp 内广播各个 lanes 的 <code>expected_head</code> 值。遍历所有 ranks，如果 <code>expected_head_i &gt;= 0</code>，将该 rank 加入 <code>topk_ranks</code> 数组，并计算 Ring Buffer 中的 slot 索引 <code>slot_indices[num_topk_ranks++] = expected_head_i % num_recv_buffer_tokens</code>。最终得到 <code>num_topk_ranks</code> 个有效的源 ranks（通常等于该 token 的 <code>num_topk</code>，即路由到的 experts 数量）。</p>
+<p><strong>6. 数据 Reduction</strong></p>
+<p>对于 <code>hidden_dim</code> 的每个元素（以 <code>int4</code> 为单位，32 个线程并行处理），执行以下步骤：</p>
+<p>（1）<strong>读取 bias</strong>：从 <code>bias_0</code> 和 <code>bias_1</code> 读取当前 token 的 bias 值（如果有），转换为 float</p>
+<p>（2）<strong>读取 expert 输出</strong>：从所有有效 ranks 的 Ring Buffers 读取数据（<code>ld_nc_global</code>，避免 cache 污染），存储在 <code>recv_value_int4[j]</code> 中</p>
+<p>（3）<strong>累加 bias</strong>：将 <code>bias_0</code> 和 <code>bias_1</code> 累加到 <code>values</code> 数组中</p>
+<p>（4）<strong>累加 expert 输出</strong>：遍历所有有效 ranks，将它们的 expert 输出累加到 <code>values</code> 中。这里在 float 精度下进行累加，避免低精度（如 fp16）累加的数值误差</p>
+<p>（5）<strong>类型转换</strong>：将累加结果转换回原始数据类型（<code>dtype_t</code>，可能是 fp16 或 bf16）</p>
+<p>（6）<strong>写回结果</strong>：在 Hopper 架构上，使用 TMA 将结果写入 <code>recv_x</code>。TMA 分 8 个 stages 进行流水线操作（<code>tma_store_wait&lt;kNumStages - 1&gt;()</code> 确保前面的 stages 完成），先写入 shared memory 的 <code>tma_buffer</code>，再通过 <code>tma_store_1d</code> 异步拷贝到全局内存。非 Hopper 架构直接写入全局内存。</p>
+<p><strong>7. Reduction topk_weights</strong>（可选）</p>
+<p>前 <code>num_topk</code> 个 lanes 并行累加所有有效 ranks 的 <code>topk_weights</code>，写入 <code>recv_topk_weights</code>。这是因为一个 token 可能被路由到多个 experts，每个 expert 都有一个权重，最终需要将这些权重累加（或者根据具体的 MoE 算法进行其他操作）。</p>
+<p><strong>8. 更新本地 head</strong></p>
+<p>更新 <code>warp_channel_head_idx[recv_warp_id][lane_id]</code>：如果 <code>expected_head &gt;= 0</code>（有效 token），更新为 <code>expected_head + 1</code>（下一个位置）；如果 <code>expected_head &lt; 0</code>（无效 token），更新为 <code>-expected_head - 1</code>（从填充值还原出预期位置）。Head Updater Warp 会读取这些值来计算最小 head。</p>
+<p><strong>9. 标记退休</strong></p>
+<p>当 warp 处理完所有 tokens 后，通过 <code>warp_retired[recv_warp_id] = true</code> 标记自己已退休，通知 Head Updater Warp。</p>
+<hr>
+<p><strong>关键技术：TMA 流水线</strong></p>
 <p>在 Hopper 架构上，Receiver 使用 TMA 的多 stage 流水线来重叠计算和写回：</p>
 <ul>
-<li>8 个 stages，每个 stage 处理 32 个 int4（1024 字节）</li>
-<li>tma_store_wait kNumStages - 1 () 确保至少有 1 个 stage 是空闲的，可以写入新数据</li>
-<li>先将数据写入 shared memory 的 tma_buffer（warp 内所有线程协作）</li>
-<li>再通过 tma_store_1d 发起异步拷贝（只有一个线程调用）</li>
-<li>TMA 硬件在后台执行拷贝，释放 SM 资源继续处理下一个 stage这种流水线设计最大化了 TMA 的带宽利用率，并隐藏了全局内存访问的延迟。对于大 hidden_dim（如 4096 或 8192），流水线的收益尤为明显。</li>
+<li>8 个 stages，每个 stage 处理 32 个 <code>int4</code>（1024 字节）</li>
+<li><code>tma_store_wait&lt;kNumStages - 1&gt;()</code> 确保至少有 1 个 stage 是空闲的，可以写入新数据</li>
+<li>先将数据写入 shared memory 的 <code>tma_buffer</code>（warp 内所有线程协作）</li>
+<li>再通过 <code>tma_store_1d</code> 发起异步拷贝（只有一个线程调用）</li>
+<li>TMA 硬件在后台执行拷贝，释放 SM 资源继续处理下一个 stage</li>
 </ul>
-<p>others通信流和计算流的管理</p>
-<p>DeepEP 的设计目标之一是实现通信与计算的重叠，即在 GPU 执行 expert 计算的同时，利用独立的硬件资源（NVLink、PCIe、Copy Engine）执行 All-to-All 通信。为了实现这一目标，DeepEP 使用了 PyTorch 的多流机制，将通信和计算调度到不同的 CUDA Streams 上并行执行。</p>
-<p>两个流的设计</p>
+<p>这种流水线设计最大化了 TMA 的带宽利用率，并隐藏了全局内存访问的延迟。对于大 <code>hidden_dim</code>（如 4096 或 8192），流水线的收益尤为明显。</p>
+<hr>
+<h3 id="others"><a href="#others" class="headerlink" title="others"></a>others</h3><p><strong>通信流和计算流的管理</strong></p>
+<p>DeepEP 的设计目标之一是实现<strong>通信与计算的重叠</strong>，即在 GPU 执行 expert 计算的同时，利用独立的硬件资源（NVLink、PCIe、Copy Engine）执行 All-to-All 通信。为了实现这一目标，DeepEP 使用了 PyTorch 的多流机制，将通信和计算调度到不同的 CUDA Streams 上并行执行。</p>
+<p><strong>两个流的设计</strong></p>
 <ul>
-<li>计算流（compute_stream）：PyTorch 默认的 CUDA Stream，用于执行模型的前向和反向计算（如 expert 的矩阵乘法、激活函数等）</li>
-<li>通信流（comm_stream）：DeepEP 创建的专用 CUDA Stream，用于执行 All-to-All 通信的 kernels（dispatch、combine 等）两个流在不同的硬件资源上并行执行：计算流主要使用 SM（执行矩阵乘法、激活函数），通信流主要使用 Copy Engine 和 NVLink（执行数据传输和 P2P 访问）。虽然 dispatch 和 combine kernels 本身也在 SM 上执行，但它们主要是内存搬运和 reduction，与密集的矩阵计算可以一定程度重叠。</li>
+<li><strong>计算流（<code>compute_stream</code>）</strong>：PyTorch 默认的 CUDA Stream，用于执行模型的前向和反向计算（如 expert 的矩阵乘法、激活函数等）</li>
+<li><strong>通信流（<code>comm_stream</code>）</strong>：DeepEP 创建的专用 CUDA Stream，用于执行 All-to-All 通信的 kernels（<code>dispatch</code>、<code>combine</code> 等）</li>
 </ul>
-<p>流同步的三种模式</p>
+<p>两个流在不同的硬件资源上并行执行：计算流主要使用 SM（执行矩阵乘法、激活函数），通信流主要使用 Copy Engine 和 NVLink（执行数据传输和 P2P 访问）。虽然 <code>dispatch</code> 和 <code>combine</code> kernels 本身也在 SM 上执行，但它们主要是内存搬运和 reduction，与密集的矩阵计算可以一定程度重叠。</p>
+<p><strong>流同步的三种模式</strong></p>
+<ol>
+<li><strong>等待前序计算（无 previous_event）</strong>：</li>
+</ol>
 <ul>
-<li><p>等待前序计算（无 previous_event）：  </p>
-</li>
-<li><p>如果没有提供 previous_event，comm_stream 会等待 compute_stream，确保输入数据（如 x、topk_idx）已经计算完成</p>
-</li>
-<li><p>调用 stream_wait(comm_stream, compute_stream)，在 comm_stream 上插入一个等待点</p>
-</li>
-<li><p>等待前序通信（有 previous_event）：  </p>
-</li>
-<li><p>如果提供了 previous_event，comm_stream调用 stream_wait(comm_stream, previous_event)来等待其他流到达该event</p>
-</li>
-<li><p>异步模式（async&#x3D;true）vs 同步模式（async&#x3D;false）：  </p>
-</li>
-<li><p>异步模式：dispatch 或 combine 执行完后，compute_stream 不等待 comm_stream，直接继续执行后续计算。这实现了通信与计算的最大重叠，但要求用户正确管理依赖关系（例如，不能在 combine 完成前访问 recv_x）</p>
-</li>
-<li><p>同步模式：dispatch 或 combine 执行完后，compute_stream 等待 comm_stream（调用 stream_wait(compute_stream, comm_stream)），确保通信完成后才继续计算。这种模式更安全但牺牲了部分并行性</p>
-</li>
+<li>如果没有提供 <code>previous_event</code>，<code>comm_stream</code> 会等待 <code>compute_stream</code>，确保输入数据（如 <code>x</code>、<code>topk_idx</code>）已经计算完成</li>
+<li>调用 <code>stream_wait(comm_stream, compute_stream)</code>，在 <code>comm_stream</code> 上插入一个等待点</li>
 </ul>
-<p>张量内存管理：record_stream</p>
-<p>在异步模式下，通信和计算并行执行，可能导致内存管理问题：如果 compute_stream 上的某个操作释放了一个张量（例如梯度更新后释放中间变量），但 comm_stream 仍在使用该张量，就会导致 use-after-free 错误。</p>
-<p>PyTorch 的解决方案是 record_stream：对一个张量调用 tensor.record_stream(stream)，告诉 PyTorch 的 caching allocator “这个张量在 stream 上被使用，不要过早释放它的内存”。Caching allocator 会等待该 stream 上所有使用该张量的操作完成，才允许复用其内存。</p>
-<p>在 DeepEP 的异步模式下，所有相关张量都会调用 record_stream(comm_stream)，包括：</p>
+<ol>
+<li><strong>等待前序通信（有 previous_event）</strong>：</li>
+</ol>
 <ul>
-<li>输入张量：x、topk_idx、topk_weights、is_token_in_rank 等，防止它们在通信完成前被释放</li>
-<li>输出张量：recv_x、recv_topk_idx、recv_topk_weights 等，防止它们在通信完成前被覆盖或释放</li>
-<li>元数据张量：rank_prefix_matrix、channel_prefix_matrix、send_head 等allocate_on_comm_stream 参数</li>
+<li>如果提供了 <code>previous_event</code>，comm_stream调用 <code>stream_wait(comm_stream, previous_event)</code>来等待其他流到达该event</li>
 </ul>
-<p>allocate_on_comm_stream 控制输出张量（如 recv_x）在哪个流上分配。这个参数与 PyTorch 的 caching allocator 的行为有关：</p>
+<ol>
+<li><strong>异步模式（<code>async=true</code>）vs 同步模式（<code>async=false</code>）</strong>：</li>
+</ol>
 <ul>
-<li>allocate_on_comm_stream&#x3D;false（默认）：在 compute_stream（当前流）上分配输出张量。这意味着这些张量的内存可能来自 compute_stream 的内存池，可能与计算张量共享内存页</li>
-<li>allocate_on_comm_stream&#x3D;true：在 comm_stream 上分配输出张量。这要求在调用 dispatch 或 combine 前，先切换当前流到 comm_stream，分配完成后再切换回来。这种模式下，通信张量和计算张量使用独立的内存池，减少了跨流的内存依赖如果 allocate_on_comm_stream&#x3D;true，还需要对输出张量调用 record_stream(compute_stream)，因为后续的计算会在 compute_stream 上使用这些输出。</li>
+<li><strong>异步模式</strong>：<code>dispatch</code> 或 <code>combine</code> 执行完后，<code>compute_stream</code><strong>不等待</strong><code>comm_stream</code>，直接继续执行后续计算。这实现了通信与计算的最大重叠，但要求用户正确管理依赖关系（例如，不能在 <code>combine</code> 完成前访问 <code>recv_x</code>）</li>
+<li><strong>同步模式</strong>：<code>dispatch</code> 或 <code>combine</code> 执行完后，<code>compute_stream</code><strong>等待</strong><code>comm_stream</code>（调用 <code>stream_wait(compute_stream, comm_stream)</code>），确保通信完成后才继续计算。这种模式更安全但牺牲了部分并行性</li>
 </ul>
-<p>事件机制：EventHandle</p>
-<p>在异步模式下，dispatch 或 combine 返回一个 EventHandle（封装了 CUDA Event），记录了 comm_stream 上该操作完成的时间点。用户可以：</p>
+<p><strong>张量内存管理：record_stream</strong></p>
+<p>在异步模式下，通信和计算并行执行，可能导致内存管理问题：如果 <code>compute_stream</code> 上的某个操作释放了一个张量（例如梯度更新后释放中间变量），但 <code>comm_stream</code> 仍在使用该张量，就会导致 use-after-free 错误。</p>
+<p>PyTorch 的解决方案是 <strong><code>record_stream</code></strong>：对一个张量调用 <code>tensor.record_stream(stream)</code>，告诉 PyTorch 的 caching allocator “这个张量在 <code>stream</code> 上被使用，不要过早释放它的内存”。Caching allocator 会等待该 stream 上所有使用该张量的操作完成，才允许复用其内存。</p>
+<p>在 DeepEP 的异步模式下，所有相关张量都会调用 <code>record_stream(comm_stream)</code>，包括：</p>
 <ul>
-<li><p>将这个 event 作为下一次调用的 previous_event，构建通信之间的依赖链</p>
-</li>
-<li><p>在需要使用输出张量时，让 compute_stream 等待这个 event（stream_wait(compute_stream, event)）有几点疑问Gemini和Claude老师也不太清楚，期待有大佬能够指点</p>
-</li>
-<li><p>Warp 到 Rank 的分配策略差异：在 dispatch 的 Sender 中，使用固定分配策略 responsible_rank &#x3D; thread_id &#x2F; num_threads_per_rank，即 Block 内的 warps 按顺序固定分配给各个 ranks（前几个 warps 负责 rank 0，接下来几个 warps 负责 rank 1，以此类推）。而在 combine 的 Sender 中，使用轮转分配策略 send_rank_id &#x3D; (responsible_channel + send_warp_id) % num_ranks，即不同 channels 的 warps 交错地负责不同的 ranks。这两种策略各有什么考虑？轮转分配是否是为了更好的负载均衡或 P2P 带宽分散？</p>
-</li>
-<li><p>dispatch和combine的kernel启动时都制定了clusterDim.x &#x3D; 2，具体作用是啥呢？</p>
-</li>
+<li><strong>输入张量</strong>：<code>x</code>、<code>topk_idx</code>、<code>topk_weights</code>、<code>is_token_in_rank</code> 等，防止它们在通信完成前被释放</li>
+<li><strong>输出张量</strong>：<code>recv_x</code>、<code>recv_topk_idx</code>、<code>recv_topk_weights</code> 等，防止它们在通信完成前被覆盖或释放</li>
+<li><strong>元数据张量</strong>：<code>rank_prefix_matrix</code>、<code>channel_prefix_matrix</code>、<code>send_head</code> 等</li>
 </ul>
-<p>所属专栏 · 2026-10-19 01:33 更新<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-01-25-deepep-intranode-kernel-notes/asset/b284909e1e_v2-c5be1695771c4f9b442b5bde56e5e8e0_720w.jpg_source_172ae18b" alt="图片">乱谈kernel<br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/%E4%BA%92%E8%81%94%E4%B8%8E%20RDMA/2026-01-25-deepep-intranode-kernel-notes/asset/ae88081b1f.jpg" alt="图片">是小肖啊</p>
-<p>8 篇内容 · 513 赞同</p>
-<p>订阅<br>最热内容 ·<br>乱谈kernel之mega向左，pdl向右</p>
-<p>编辑于 2026-01-25 15:22・上海<br>大模型</p>
-<p>​赞同 50​​3 条评论​87 ​1 ​分享</p>
-<p>​申请转载​​</p>
+<p><strong>allocate_on_comm_stream 参数</strong></p>
+<p><code>allocate_on_comm_stream</code> 控制输出张量（如 <code>recv_x</code>）在哪个流上分配。这个参数与 PyTorch 的 caching allocator 的行为有关：</p>
+<ul>
+<li><strong><code>allocate_on_comm_stream=false</code>（默认）</strong>：在 <code>compute_stream</code>（当前流）上分配输出张量。这意味着这些张量的内存可能来自 <code>compute_stream</code> 的内存池，可能与计算张量共享内存页</li>
+<li><strong><code>allocate_on_comm_stream=true</code></strong>：在 <code>comm_stream</code> 上分配输出张量。这要求在调用 <code>dispatch</code> 或 <code>combine</code> 前，先切换当前流到 <code>comm_stream</code>，分配完成后再切换回来。这种模式下，通信张量和计算张量使用独立的内存池，减少了跨流的内存依赖</li>
+</ul>
+<p>如果 <code>allocate_on_comm_stream=true</code>，还需要对输出张量调用 <code>record_stream(compute_stream)</code>，因为后续的计算会在 <code>compute_stream</code> 上使用这些输出。</p>
+<p><strong>事件机制：EventHandle</strong></p>
+<p>在异步模式下，<code>dispatch</code> 或 <code>combine</code> 返回一个 <code>EventHandle</code>（封装了 CUDA Event），记录了 <code>comm_stream</code> 上该操作完成的时间点。用户可以：</p>
+<ul>
+<li>将这个 event 作为下一次调用的 <code>previous_event</code>，构建通信之间的依赖链</li>
+<li>在需要使用输出张量时，让 <code>compute_stream</code> 等待这个 event（<code>stream_wait(compute_stream, event)</code>）</li>
+</ul>
+<hr>
+<p>有几点疑问Gemini和Claude老师也不太清楚，期待有大佬能够指点</p>
+<ol>
+<li><strong>Warp 到 Rank 的分配策略差异</strong>：在 <code>dispatch</code> 的 Sender 中，使用固定分配策略 <code>responsible_rank = thread_id / num_threads_per_rank</code>，即 Block 内的 warps 按顺序固定分配给各个 ranks（前几个 warps 负责 rank 0，接下来几个 warps 负责 rank 1，以此类推）。而在 <code>combine</code> 的 Sender 中，使用轮转分配策略 <code>send_rank_id = (responsible_channel + send_warp_id) % num_ranks</code>，即不同 channels 的 warps 交错地负责不同的 ranks。这两种策略各有什么考虑？轮转分配是否是为了更好的负载均衡或 P2P 带宽分散？</li>
+<li>dispatch和combine的kernel启动时都制定了<code>clusterDim.x = 2</code>，具体作用是啥呢？</li>
+</ol>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/1998516883851352048">https://zhuanlan.zhihu.com/p/1998516883851352048</a></li>
 </ul>
@@ -1064,7 +1111,7 @@ __syncthreads();
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Wed Dec 02。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

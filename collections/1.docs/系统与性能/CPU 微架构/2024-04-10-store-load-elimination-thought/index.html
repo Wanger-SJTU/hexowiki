@@ -237,7 +237,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -258,6 +258,30 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#前言">前言</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#正文">正文</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#测试构造">测试构造</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#基准获取">基准获取</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#栈操作消除">栈操作消除</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#瑕疵初现">瑕疵初现</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -270,16 +294,162 @@
   <div class="article__content" id="article-content">
     <blockquote>
 <p><strong>【标注】</strong></p>
-<ul>
-<li><strong>tags</strong>: [CPU微架构, Store-Load消除, 内存消歧义, AMD Zen, 推测执行]</li>
-<li><strong>主题路径</strong>: 系统与性能&#x2F;CPU 微架构</li>
-<li><strong>摘要</strong>: 作者此前 reverse 过 Apple M1 的”栈操作消除”（store-to-load forwarding 激进形式），本文补充：x86 两家做得更激进，AMD Zen3 引入推测内存访问预测器，HPCA 2024 有专文逆向其行为与可利用性（含 Spectre 类侧信道意涵）。</li>
-<li><strong>联系</strong>: 与《JamesAslan 关于store-load消除的想法》（同目录 2024-04-10-store-load-elimination.md 为同系列 M1 详文）构成 M1→x86&#x2F;AMD 续篇；与《VTune 自上而下性能分析》《cpu使用率偶数核比奇数核高》同挂 CPU 微架构目录。</li>
-</ul>
 </blockquote>
-<h1 id="关于store-load消除-JamesAslan-的想法"><a href="#关于store-load消除-JamesAslan-的想法" class="headerlink" title="关于store-load消除 | JamesAslan 的想法"></a>关于store-load消除 | JamesAslan 的想法</h1><p>在本专栏太古的一篇文章里我曾经简单reverse并说明了苹果的处理器存在栈操作消除（我自己起的名字），<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/595582920">苹果的黑魔法？Apple M1的栈操作消…</a> 当时文中提过一嘴x86两家做得更激进，以后详细probe了再写一篇文章。说来也巧，这次HPCA2024就有人帮干了哈：《Uncovering and Exploiting AMD Speculative Memory Access Predictors for Fun and Profit》，有兴趣的可以看看，肯定比我闲下来玩玩弄得细致得多得多。</p>
-<p>AMD的话是在Zen3引入的这一机制，有什么作用的话可以自行体会一番(⊙v⊙)</p>
-<p>（19 人喜欢 · 8 条评论略）</p>
+<h2 id="前言"><a href="#前言" class="headerlink" title="前言"></a>前言</h2><p>访存是微结构设计永恒的难题，这个领域也有着一个传说：部分处理器能够将栈操作消除。ARM架构并没有专门的栈操作指令，那么应该如何定义栈操作呢？我们不妨将其宽泛定义为：访问同一物理地址的store和load指令对（后文中将用栈操作来指代此类情况），栈操作无疑被包含其中。众所周知，苹果M1处理器有着极高的IPC，采用了许多激进的设计来提高指令并行度，那么它能不能消除栈操作呢？让我们来探究一番。</p>
+<p>一点小小的剧透：其实最新的x86阵营处理器在这一方面远比苹果激进，它们的故事我们以后再讲；而苹果的实现方式与它们并不相同，这有可能是ARM ISA本身的特性或是实际需求使然。本文探究了Apple M1栈操作消除的实现方式，并揭示了其ICache以及流水线设计的部分细节：</p>
+<p>一点题外话：在上一篇文章中我们探究了<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=220484841&content_type=Article&match_order=1&q=13900ES%E9%A2%84%E5%8F%96%E5%99%A8&zhida_source=entity">13900ES预取器</a>的反常行为：</p>
+<p>后来翻阅Intel官方PPT时发现：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/c931a68a63.jpg" alt="图片"></p>
+<p>看来有可能是一个FEATURE，能够见证行业巨头在面对取舍时的小小窘迫，还是颇有趣味的。</p>
+<hr>
+<h2 id="正文"><a href="#正文" class="headerlink" title="正文"></a>正文</h2><h3 id="测试构造"><a href="#测试构造" class="headerlink" title="测试构造"></a>测试构造</h3><p>首先，我们需要构造一个Probe用的小程序来反应处理器执行栈操作（访问同一物理地址的store和load指令对，后文中将用栈操作来指代此类情况）的性能。从定义入手其实基本结构十分简单，只要一条store指令和一条load指令（将其称为一个指令块）不断循环往复即可，使用汇编构造如下：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0] // x11为store的（值的）源寄存器；[x10,#0]为store的地址，含义为：地址x10+0</span><br><span class="line">ldr x12, [x10,#0] // x12为load的目的寄存器；[x10,#0]为load的地址，含义为：地址x10+0</span><br></pre></td></tr></table></figure>
+
+<p>可以看到，这样的栈操作其实可以被迅速完成而不需要通过Cache，因为load的值显然就是store存入的值；倘若处理器在流水线内就获得了load指令的值，我们就将这一操作称为栈操作消除（没有通过Cache获得结果）。</p>
+<p>注意ARM汇编中即便同为ldr，也有包括post index在内的多种寻址方式，需要使用正确的汇编。但是很快我们就会发现问题：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x12, [x10,#0]</span><br><span class="line">------------------</span><br><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x12, [x10,#0]</span><br><span class="line">------------------</span><br><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x12, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p>循环执行这样的多个指令块，指令块之间并没有任何依赖，因此块间可以完美并行，这样是无法反应栈操作的性能的。我们不妨将store指令与load指令的值寄存器设置为同一个：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">------------------</span><br><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">------------------</span><br><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x11, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p>此时上一个块的load指令的结果会作为下一个块的store指令的值来源，因此倘若上一个块的load指令无法取回数据，下一个块的store指令就无法完成；整个程序通过访存地址相关和寄存器相关串成了一条巨大的相关链，其执行时长即可反应我们需要的栈操作性能。此类测试的其他构建细节在专栏的其他文章内有详细讲解，简而言之，整个程序分为外循环与内循环，内循环为N个指令块（不仅仅使用1个指令块，否则循环相关的指令占比过大，它们不是我们计时的对象，需要通过通过放置N个指令块稀释），外循环为M次（多次执行，使得执行时长足够长，方便计时），则共会执行N<em>M次指令块；我们将总执行时长除以N</em>M，再通过频率信息就可以得出每个指令块执行所需的cycle数，以下均以cycle数标识栈操作性能。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">//测试程序示意，实际程序为嵌入汇编：</span><br><span class="line">for(int i=0;i&lt;M;i++)&#123;</span><br><span class="line">    //共N组store和load</span><br><span class="line">    str x11, [x10,#0]</span><br><span class="line">    ldr x11, [x10,#0]</span><br><span class="line">    ...........</span><br><span class="line">    str x11, [x10,#0]</span><br><span class="line">    ldr x11, [x10,#0]</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="基准获取"><a href="#基准获取" class="headerlink" title="基准获取"></a>基准获取</h3><p>现在有请本次测试的背景板：ARM Cortex X1，其作为ARM公版的首个超大核微架构，承载了ARM冲击高性能市场的愿景，不妨看看其表现如何。为了排除取指带宽波动的影响，我们根据处理器的微结构信息，在指令块中插入指定数量的nop指令，使得一个cycle理论上只能取指、重命名一个指令块。对于Cortex X1这样的6发射处理器，调整指令块如下使其正好容纳6条指令：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/cdfab15ad9.jpg" alt="图片"></p>
+<p>由于我们的主要探究对象并不是Cortex X1，其非整结果我们不做深入探究，不妨将其视为4-5cycle。<strong>这样的处理器显然没有进行栈操作消除</strong>，符合我们对背景板处理器的性能预期，示意流水线时空图如下：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/0254fdc257.jpg" alt="图片"></p>
+<blockquote>
+<p>1.在现代超标量乱序处理器中，load与store指令大概率并不位于同一执行流水线，此处仅为逻辑上的时空图。  2.在现代超标量乱序处理器中，store指令会被拆分为store data与store address两条微指令，此处简化为了一条store指令。</p>
+</blockquote>
+<p>可见，在没有栈操作优化时由于寄存器相关，执行一个指令块所需的时间约为load指令的load-to-use延迟（视具体流水线设计会有区别，影响因素较多，包括但不限于：1.有无store buffer前递。<a href="https://link.zhihu.com/?target=http://2.store/">2.store</a> order violation避免机制的设计。）</p>
+<h3 id="栈操作消除"><a href="#栈操作消除" class="headerlink" title="栈操作消除"></a>栈操作消除</h3><p>既然ARM Cortex X1没有栈操作消除，那么Apple M1呢？针对8发射的Firestorm，我们调整指令块如下：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/d491f282ac.jpg" alt="图片"></p>
+<p>仅耗时约1.6 cycle！无疑<strong>M1拥有栈操作的优化</strong>，不愧是ARM阵营的扛把子选手！这样的优化简直可以称之为消除了，倘若load被实际执行，纵使有store buffer的数据前递，其延迟也难以被压缩至1 -2 cycle。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/1d4e80cce9.jpg" alt="图片"></p>
+<p>但是故事显然不能仅此而已，不妨看看M1的栈操作消除面对更加复杂的情况表现如何。我们修改指令块，在我们的栈操作store、load对之间加入一条不相关的store指令（操作了不同的地址）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">str x11, [x10,#8] //str指令操作位宽为64bit，即8字节；偏移量为8时两条str的地址不会有重叠</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/274a83f631.jpg" alt="图片"></p>
+<p>略有波动，但是栈操作消除仍然生效，看来M1不会被如此简单的手法欺骗。我们添加两对相互嵌套的操作：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">str x12, [x10,#8]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x12, [x10,#8]</span><br><span class="line">ldr x11, [x10,#0]</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/4eb178dd34.jpg" alt="图片"></p>
+<p>仍然是两对栈操作，但是并不完美嵌套：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">str x12, [x10,#8]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">ldr x12, [x10,#8]</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/6d3ec7a5c7.jpg" alt="图片"></p>
+<p>可以看到虽然消除效果逐渐变差，但是仍然存在明显的栈操作消除现象。我们不再继续增加一个指令块中的栈操作对数，因为M1理论上每周期只能执行2条load指令与2条store指令（其实即便增加到3对，栈操作消除的效果仍然明显存在，但是为了数据的美观性不予展示）。</p>
+<h3 id="瑕疵初现"><a href="#瑕疵初现" class="headerlink" title="瑕疵初现"></a>瑕疵初现</h3><p>一个机制不可能面面俱到，我们肯定能够通过精心构造指令对使其失效；不过在此之前，我们还得请出老朋友：perf stat工具。如果要在M1平台上使用perf工具，为其安装Arch linux是较为方便的选择；只要学会正确指定核心+事件号，其体验与x86平台基本无异。但是如果不想覆盖原操作系统，MacOS上也是可以使用性能计数器的，只是过程相对曲折；本次我在个人日用的Macbook air上使用MacOS进行测试。苹果显然对于自己的性能计数器信息较为忸怩，我们首先要自己从系统目录中获取性能计数器的描述。通过一些手段，我们可以找到a14.plist、a15.plist两个文件，M1使用的是与a14近乎相同的Firestorm，因此我们参考a14.plist中的信息。实际上这两个文件内容近乎一模一样，可见两代处理器的性能计数器部分并无明显变动（或者说开发者可以访问的性能计数器部分并无明显改动）。从中我们挑选出所需的计数器如下：</p>
+<table>
+<thead>
+<tr>
+<th>Event Name</th>
+<th>Event Discription</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FIXED_CYCLES</td>
+<td></td>
+</tr>
+<tr>
+<td>FIXED_INSTRUCTIONS</td>
+<td></td>
+</tr>
+<tr>
+<td>ST_MEMORY_ORDER_VIOLATION_NONSPEC</td>
+<td>Retired stores that triggered memory order violations</td>
+</tr>
+<tr>
+<td>FLUSH_RESTART_OTHER_NONSPEC</td>
+<td>Pipeline flush and restarts that were not due to branch mispredictions or memory order violations</td>
+</tr>
+<tr>
+<td>LD_UNIT_UOP</td>
+<td>Uops that flowed through the Load Unit</td>
+</tr>
+<tr>
+<td>ST_UNIT_UOP</td>
+<td>Uops that flowed through the Store Unit</td>
+</tr>
+<tr>
+<td>MAP_STALL</td>
+<td>Cycles while the Map Unit was stalled for any reason</td>
+</tr>
+<tr>
+<td>MAP_STALL_DISPATCH</td>
+<td>Cycles while the Map Unit was stalled because of Dispatch back pressure</td>
+</tr>
+</tbody></table>
+<p>M1中提供6个可配置性能计数器，足够我们的使用了。接着，我们需要一些手段来访问这些计数器。好消息是实际上MacOS提供了类似的接口，即Kperf动态库；坏消息是这个库并不对外开放；好消息是前人通过逆向工程破解了其信息。然后，我们只需要调用Kperf即可读取所需的计数器；这里使用前人大佬ibireme的框架，将我们的测试程序作为profile_func嵌入其中，运行效果如下：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/7e0c66398d.jpg" alt="图片"></p>
+<blockquote>
+<p>此时栈操作消除机制正常运作</p>
+</blockquote>
+<p>我们终于可以一窥处理器的运行状态，可见store-order-violation predictor工作得很好，运行过程中仅有极少的访存序引起的回滚。重命名堵塞较多且均由发射队列（对于Apple的设计而言，其实是第一级的分派队列）的反压造成；因为我们的指令块平均需要1.6周期才能执行完成，但是处理器前端每周期都能取回1个指令块，因此大量的访存指令堆积在分派队列和发射队列中，最终导致了重命名阶段堵塞。一切都符合预期。</p>
+<hr>
+<p>至此，我们终于可以给栈操作消除机制找点麻烦了。栈操作消除可以基于两种较为简单的思路：</p>
+<ol>
+<li>基于静态信息，例如操作数的源寄存器号。倘若一对store与load指令用于计算地址的源寄存器和偏移都相同，那我们显然可以推测store与load访问了同一地址，并对它们进行消除。消除的方式多种多样，较为简单的即直接通过重命名机制，将load指令的目的寄存器重命名为store指令的值的源寄存器；但是为了确保这样的消除是正确的，load指令仍然需要被执行，以验证地址的正确性以及它们真的相等，因此只是消除了执行延迟而并非整个指令的执行。</li>
+<li>基于历史信息，例如指令PC。倘若一对store与load指令曾经访问过相同的物理地址，那我们将它们标记为可能再次访问同一地址，并对它们进行消除。消除的方式可以与上一点近似，同样其也需要被执行来验证正确性。</li>
+</ol>
+<p>在具体实现的过程中，无论是上述哪种方式都会遇到各种各样的细节问题，例如如何记录和存储store指令的信息、使用逻辑寄存器号还是物理寄存器号等，下文中我们再详细讨论。</p>
+<p>我们不妨尝试在不改变指令块大小和内容的前提下，改变内部指令的排布，使得store与load指令不再分布于指令块的两端：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/5a829e276d.jpg" alt="图片"></p>
+<p>有明显的栈操作消除，现象和之前相比似乎并没有什么变化。我们更进一步，再将load指令向上移动一个槽位：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/95baa3e625.jpg" alt="图片"></p>
+<p>异常出现了，栈操作消除的效果仍然存在，因为其执行时长小于load-to-use延迟，但是又明显高于之前的延迟，这<strong>说明栈操作消除并非百分之百成功</strong>。不是每一对store-load指令都被消除，而是呈一定概率被消除，进而将load-to-use延迟与栈操作消除的延迟按一定比例混合了；而在这种情况下，栈操作消除的成功率下降了。我们继续将load指令向上移动，直至与store指令紧邻：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/13be8fe68c.jpg" alt="图片"></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/297168f514.jpg" alt="图片"></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/6019d982b2.jpg" alt="图片"></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">str x11, [x10,#0]</span><br><span class="line">ldr x11, [x10,#0]</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br><span class="line">nop</span><br></pre></td></tr></table></figure>
+
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/7fe3568ebd.jpg" alt="图片"></p>
+<p>我们可以观察到几个异常现象：</p>
+<ol>
+<li>随着store与load指令的间距越来越小，栈操作消除的成功率越来越低。</li>
+<li>当store与load指令紧邻时，栈操作消除机制近乎完全失效（不发生）。</li>
+<li>load每上移2次，栈操作消除的成功率才变化一次。</li>
+</ol>
+<p>这三个现象包含了海量的信息。我们可以由此推测，<strong>苹果的栈操作消除是基于静态操作数信息的消除，并未使用历史信息</strong>；而且<strong>并未优化当store与load指令在同一周期被译码和重命名的情况</strong>。</p>
+<ol>
+<li>已知随着store与load指令间距缩小栈操作消除的成功率变低，说明栈操作消除的判断机制与指令的槽位有关。</li>
+<li>由1推演可知，指令的槽位实际上代表了指令在Cache行内的位置，不同的位置会使得它们进入处理器后位于指令包内的不同槽位。</li>
+<li>由于我们构造的指令块总是由nop指令填充至8条（恰好是M1每周期能够取指和译码的指令数量），我们不妨将一个指令块视作处理器流水线内每周期得到的指令包。由于nop指令在译码级才会被消除，因此每个指令包在到达译码级时仍然为8条指令；经过译码级后只剩下store与load指令需要重命名。</li>
+<li>由3推演可知，在流水线未被塞满时，每周期我们能够向处理器的后端填入1条store指令和1条load指令（nop指令在译码级被消除，无需被真正执行，直接标记等待提交即可）；而即便在理想情况下（1.6 cycles per block）栈操作消除也无法使我们每周期执行一个指令块（1 store + 1 load），因此处理器后端在经过一定时间后会由于访存队列满而产生反压；反压进而导致发射队列和分派队列也被填满产生反压；最终导致流水线停顿（重命名级和更早的流水级阻塞），性能计数器的数值印证了这一点：重命名级经历了相当数量的停顿，约1&#x2F;3的总cycle数；且基本100%来自分派队列的反压。</li>
+</ol>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/e37f1f3739.jpg" alt="图片"></p>
+<ol start="5">
+<li>由4推演可知，一旦处理器进入阻塞状态，由于每周期只能执行并提交平均1.6条指令（不妨以理想状态推演）即1-2条指令，可以预见重命名级每周期也只能向分派队列发送1-2条指令。同时由3已知重命名级最多只会同时存在2条指令，因为nop指令在进入重命名级前被消除了。</li>
+</ol>
+<p>6.已知重命名级在被清空前无法接受下一个指令包，否则维护指令序关系异常困难。</p>
+<ol start="7">
+<li><p>由1、2、5、6推演可知，<strong>M1的译码级支持每周期向重命名级送入少于一个指令包的指令</strong>。否则，无论指令位于指令包的哪个槽位，对于译码和重命名级都是等价的，不会造成栈操作消除效果的波动。</p>
+</li>
+<li><p>已知load每上移2次，栈操作消除的成功率才变化一次。</p>
+</li>
+<li><p>由7和8推演可知，<strong>M1的译码级最小支持以2条指令为粒度向重命名级发送指令，槽位0-1、2-3、4-5、6-7可以分别进入后续流水级</strong>直至所有指令清空，随后译码级接受下一个指令包。</p>
+</li>
+</ol>
+<p>综上可知，store与load指令的间隔大小与它们同时进入重命名级的概率密切相关，间隔越小同时进入重命名级的概率越高，而同时进入重命名级意味着栈操作消除失败。由于译码级只支持槽位0-1、2-3、4-5、6-7分别进入后续流水级，因此在槽位移动小于2时对处理器而言是等价的，我们不会观察到栈操作消除成功率的变化；同时也意味着一旦store与load指令紧邻，它们近乎一定会同时进入重命名级，即一定会使栈操作消除失效。</p>
+<hr>
+<p>至此，我们发现了苹果M1栈操作消除存在的证据；初步推演了M1栈操作消除机制失效的原因。那么为何store与load指令同时进入重命名级会使栈操作消除机制失效呢？我们下篇再见，届时将还原M1栈操作消除的实现细节，并揭示M1 ICache和流水线内设计的冰山一角。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/CPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84/asset/0ef2e8f279.jpg" alt="图片"></p>
+<p>（太长了，字数太多，只好忍痛分成两篇水了）</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/595582920">https://zhuanlan.zhihu.com/p/595582920</a></li>
 </ul>
@@ -336,7 +506,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

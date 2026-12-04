@@ -236,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Tue Dec 01">Tue Dec 01</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -256,6 +256,26 @@
   <div class="toc-box__body">
     <ul class="toc-box__list">
       
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#1-标准-Softmax-的数值问题">1. 标准 Softmax 的数值问题</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-Online-Softmax-的核心思想">2. Online Softmax 的核心思想</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#3-算法伪代码">3. 算法伪代码</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#4-在注意力机制中的应用（Flash-Attention）">4. 在注意力机制中的应用（Flash Attention）</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#5-关键公式总结">5. 关键公式总结</a>
+      </li>
+      
       <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
@@ -270,61 +290,51 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: Online Softmax、数值稳定性、单遍遍历、注意力、算法推导 ｜ 主题：深度学习架构&#x2F;机制思考 ｜ 摘要：Online Softmax 入门——单遍遍历实现数值稳定 softmax 的增量最大值&#x2F;归一化推导，FlashAttention 的数学地基。 ｜ 联系：与 Softmax 400% 提速（工程侧）、十分钟读懂 FlashAttention（FA 侧）、顺序 SIMD softmax 瓶颈（硬件侧）构成「推导-提速-注意力-瓶颈」softmax 四线。</p>
 </blockquote>
-<p>Online Softmax介绍：单遍遍历的数值稳定 Softmax 算法<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/%E6%9C%BA%E5%88%B6%E6%80%9D%E8%80%83/2026-XX-online-softmax-single-pass-numerical-stability/asset/101559f18e_v2-7304da45664fc30f3d8c48cfc7201dcf_l.jpg_source_32738c0c" alt="图片"><br>叶轮yaLen</p>
-<p>学程序，记笔记</p>
-<p>​关注<br>3 人赞同了该文章</p>
-<p>引言：Online Softmax 是一种用于计算 Softmax 的数值稳定算法，特别适用于流式数据或内存受限的场景（例如注意力机制中的长序列）。它允许在单次遍历数据的过程中，逐步更新 Softmax 的分母（归一化常数），而无需先存储所有输入或进行两遍扫描。</p>
+<p><strong>引言：Online Softmax</strong> 是一种用于计算 Softmax 的数值稳定算法，特别适用于<strong>流式数据</strong>或<strong>内存受限</strong>的场景（例如<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=284601845&content_type=Article&match_order=1&q=%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6&zhida_source=entity">注意力机制</a>中的长序列）。它允许在<strong>单次遍历</strong>数据的过程中，逐步更新 Softmax 的分母（归一化常数），而无需先存储所有输入或进行两遍扫描。</p>
+<hr>
+<h3 id="1-标准-Softmax-的数值问题"><a href="#1-标准-Softmax-的数值问题" class="headerlink" title="1. 标准 Softmax 的数值问题"></a>1. 标准 Softmax 的数值问题</h3><p>给定向量 <span class="math-tex" data-display="0" data-tex="x = [x_1, x_2, \dots, x_n]"></span>，Softmax 定义为：</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="\text{softmax}(x_i) = \frac{e^{x_i}}{\sum_{j=1}^n e^{x_j}}"></span></p>
+<p>如果 <span class="math-tex" data-display="0" data-tex="x_i"></span> 很大（比如 1000），<span class="math-tex" data-display="0" data-tex="e^{x_i}"></span> 会溢出；如果很小（比如 -1000），会下溢为 0。标准做法是减去最大值：</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="\text{softmax}(x_i) = \frac{e^{x_i - m}}{\sum_{j=1}^n e^{x_j - m}}, \quad m = \max_j x_j"></span></p>
+<p>但这需要<strong>先知道全局最大值 <span class="math-tex" data-display="0" data-tex="m"></span></strong>，意味着需要两遍扫描：第一遍求最大值，第二遍计算指数和。对于<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=284601845&content_type=Article&match_order=2&q=%E6%B5%81%E5%BC%8F%E6%95%B0%E6%8D%AE&zhida_source=entity">流式数据</a>或无法一次性加载的数据，这不可行。</p>
+<hr>
+<h3 id="2-Online-Softmax-的核心思想"><a href="#2-Online-Softmax-的核心思想" class="headerlink" title="2. Online Softmax 的核心思想"></a>2. Online Softmax 的核心思想</h3><p>Online Softmax 在<strong>单次遍历</strong>中同时维护：</p>
+<ul>
+<li>当前已见元素的最大值 <span class="math-tex" data-display="0" data-tex="m"></span></li>
+<li>当前已见元素的指数和 <span class="math-tex math-display" data-display="1" data-tex="d = \sum e^{x_j - m}"></span></li>
+</ul>
+<p>当遇到新元素 <span class="math-tex" data-display="0" data-tex="x_i"></span> 时：</p>
 <ol>
-<li>标准 Softmax 的数值问题给定向量 x&#x3D;[x1,x2,…,xn] x &#x3D; [<span class="math-tex" data-display="0" data-tex="x_1"></span>, <span class="math-tex" data-display="0" data-tex="x_2"></span>, \dots, <span class="math-tex" data-display="0" data-tex="x_n"></span>] ，Softmax 定义为：</li>
+<li>如果 <span class="math-tex math-display" data-display="1" data-tex="x_i \le m"></span>：直接累加 <span class="math-tex" data-display="0" data-tex="e^{x_i - m}"></span> 到 <span class="math-tex" data-display="0" data-tex="d"></span>。</li>
+<li>如果 <span class="math-tex" data-display="0" data-tex="x_i &gt; m"></span>：需要<strong>更新最大值</strong>，并且<strong>修正之前累积的和</strong>，因为原来的和是基于旧的最大值 <span class="math-tex" data-display="0" data-tex="m_{\text{old}}"></span> 计算的。</li>
 </ol>
-<p><span class="math-tex math-display" data-display="1" data-tex="softmax(xi)=exi∑j=1nexj \text{softmax}(x_i) = \frac{e^{x_i}}{\sum_{j=1}^n e^{x_j}}"></span></p>
-<p>如果 xi <span class="math-tex" data-display="0" data-tex="x_i"></span>  很大（比如 1000），exi <span class="math-tex" data-display="0" data-tex="e^{x_i}"></span>  会溢出；如果很小（比如 -1000），会下溢为 0。标准做法是减去最大值：</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="softmax(xi)=exi−m∑j=1nexj−m,m=maxjxj \text{softmax}(x_i) = \frac{e^{x_i - m}}{\sum_{j=1}^n e^{x_j - m}}, \quad m = \max_j x_j"></span></p>
-<p>但这需要先知道全局最大值 m m ，意味着需要两遍扫描：第一遍求最大值，第二遍计算指数和。对于流式数据或无法一次性加载的数据，这不可行。</p>
-<ol start="2">
-<li>Online Softmax 的核心思想Online Softmax 在单次遍历中同时维护：</li>
-</ol>
-<ul>
-<li><p>当前已见元素的最大值 m m </p>
-</li>
-<li><p>当前已见元素的指数和 d&#x3D;∑exj−m d &#x3D; \sum <span class="math-tex" data-display="0" data-tex="e^{x_j - m}"></span> 当遇到新元素  <span class="math-tex" data-display="0" data-tex="x_i"></span>  时：</p>
-</li>
-<li><p>如果  <span class="math-tex" data-display="0" data-tex="x_i"></span> \le m ：直接累加  <span class="math-tex" data-display="0" data-tex="e^{x_i - m}"></span>  到  d 。</p>
-</li>
-<li><p>如果  <span class="math-tex" data-display="0" data-tex="x_i"></span>   m ：需要更新最大值，并且修正之前累积的和，因为原来的和是基于旧的最大值  <span class="math-tex" data-display="0" data-tex="m_{\text{old}"></span>}  计算的。修正公式：</p>
-</li>
-</ul>
+<p>修正公式：</p>
 <p><span class="math-tex math-display" data-display="1" data-tex="d_{\text{new}} = d_{\text{old}} \cdot e^{m_{\text{old}} - m_{\text{new}}} + e^{x_i - m_{\text{new}}}"></span></p>
-<p>其中  <span class="math-tex" data-display="0" data-tex="m_{\text{new}"></span>} &#x3D; <span class="math-tex" data-display="0" data-tex="x_i"></span> 。</p>
-<p>这样，我们始终维护的是相对于当前最大值的指数和，避免溢出，并且只需一遍扫描。</p>
-<ol start="3">
-<li><p>算法伪代码def online_softmax(x):<br> m &#x3D; -inf          # 当前最大值<br> d &#x3D; 0.0           # 当前指数和（相对于 m）<br> for xi in x:<br> if xi  &#x3D; m:<br>     d +&#x3D; exp(xi - m)<br> else:<br>     # 更新最大值，并修正 d<br>     d &#x3D; d * exp(m - xi) + 1.0<br>     m &#x3D; xi</p>
-<h1 id="此时-m-是全局最大值，d-是-sum-exp-xi-m"><a href="#此时-m-是全局最大值，d-是-sum-exp-xi-m" class="headerlink" title="此时 m 是全局最大值，d 是 sum(exp(xi - m))"></a>此时 m 是全局最大值，d 是 sum(exp(xi - m))</h1><h1 id="可以计算每个-softmax-值：exp-xi-m-d"><a href="#可以计算每个-softmax-值：exp-xi-m-d" class="headerlink" title="可以计算每个 softmax 值：exp(xi - m) &#x2F; d"></a>可以计算每个 softmax 值：exp(xi - m) &#x2F; d</h1><p> return m, d<br>注意：上面的循环结束后，我们只得到了归一化常数  d  和最大值  m 。如果需要输出每个位置的 softmax 值，通常还需要第二次遍历（或者边遍历边存储中间结果）。但在很多场景（如注意力机制）中，我们只需要最终的加权和，可以进一步设计单遍在线算法同时计算输出。</p>
-</li>
-<li><p>在注意力机制中的应用（Flash Attention）Online Softmax 最著名的应用是 Flash Attention。在标准注意力中：</p>
-</li>
-</ol>
+<p>其中 <span class="math-tex" data-display="0" data-tex="m_{\text{new}} = x_i"></span>。</p>
+<p>这样，我们始终维护的是<strong>相对于当前最大值的指数和</strong>，避免溢出，并且只需一遍扫描。</p>
+<hr>
+<h3 id="3-算法伪代码"><a href="#3-算法伪代码" class="headerlink" title="3. 算法伪代码"></a>3. 算法伪代码</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">def online_softmax(x):</span><br><span class="line">    m = -inf          # 当前最大值</span><br><span class="line">    d = 0.0           # 当前指数和（相对于 m）</span><br><span class="line">    for xi in x:</span><br><span class="line">        if xi &lt;= m:</span><br><span class="line">            d += exp(xi - m)</span><br><span class="line">        else:</span><br><span class="line">            # 更新最大值，并修正 d</span><br><span class="line">            d = d * exp(m - xi) + 1.0</span><br><span class="line">            m = xi</span><br><span class="line">    # 此时 m 是全局最大值，d 是 sum(exp(xi - m))</span><br><span class="line">    # 可以计算每个 softmax 值：exp(xi - m) / d</span><br><span class="line">    return m, d</span><br></pre></td></tr></table></figure>
+
+<p>注意：上面的循环结束后，我们只得到了归一化常数 <span class="math-tex" data-display="0" data-tex="d"></span> 和最大值 <span class="math-tex" data-display="0" data-tex="m"></span>。如果需要输出每个位置的 softmax 值，通常还需要第二次遍历（或者边遍历边存储中间结果）。但在很多场景（如注意力机制）中，我们只需要最终的加权和，可以进一步设计<strong>单遍在线算法</strong>同时计算输出。</p>
+<hr>
+<h3 id="4-在注意力机制中的应用（Flash-Attention）"><a href="#4-在注意力机制中的应用（Flash-Attention）" class="headerlink" title="4. 在注意力机制中的应用（Flash Attention）"></a>4. 在注意力机制中的应用（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=284601845&content_type=Article&match_order=1&q=Flash+Attention&zhida_source=entity">Flash Attention</a>）</h3><p>Online Softmax 最著名的应用是 <strong>Flash Attention</strong>。在标准注意力中：</p>
 <p><span class="math-tex math-display" data-display="1" data-tex="\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d}}\right) V"></span></p>
-<p>需要先计算完整的  QK^T  矩阵，再做 Softmax，内存开销  O(<span class="math-tex" data-display="0" data-tex="n^2"></span>) 。Flash Attention 使用 Online Softmax，将  K  和  V  分块（tiling），在遍历块的过程中逐步更新：</p>
+<p>需要先计算完整的 <span class="math-tex" data-display="0" data-tex="QK^T"></span> 矩阵，再做 Softmax，内存开销 <span class="math-tex" data-display="0" data-tex="O(n^2)"></span>。Flash Attention 使用 Online Softmax，将 <span class="math-tex" data-display="0" data-tex="K"></span> 和 <span class="math-tex" data-display="0" data-tex="V"></span> 分块（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=284601845&content_type=Article&match_order=1&q=tiling&zhida_source=entity">tiling</a>），在遍历块的过程中逐步更新：</p>
 <ul>
-<li>当前最大值  m </li>
-<li>当前指数和  d </li>
-<li>当前输出累加  O &#x3D; \sum <span class="math-tex" data-display="0" data-tex="e^{s_i - m}"></span> <span class="math-tex" data-display="0" data-tex="V_i"></span> 当遇到更大的分数时，除了修正  d ，还要修正输出  O ：</li>
+<li>当前最大值 <span class="math-tex" data-display="0" data-tex="m"></span></li>
+<li>当前指数和 <span class="math-tex" data-display="0" data-tex="d"></span></li>
+<li>当前输出累加 <span class="math-tex math-display" data-display="1" data-tex="O = \sum e^{s_i - m} V_i"></span></li>
 </ul>
+<p>当遇到更大的分数时，除了修正 <span class="math-tex" data-display="0" data-tex="d"></span>，还要修正输出 <span class="math-tex" data-display="0" data-tex="O"></span>：</p>
 <p><span class="math-tex math-display" data-display="1" data-tex="O_{\text{new}} = O_{\text{old}} \cdot e^{m_{\text{old}} - m_{\text{new}}} + e^{s_i - m_{\text{new}}} V_i"></span></p>
 <p>这样可以在不存储完整注意力矩阵的情况下，计算出精确的注意力输出，大幅降低内存占用。</p>
-<ol start="5">
-<li>关键公式总结维护三个量： m （最大值）、 d （指数和）、 O （加权输出）。</li>
-</ol>
-<p>遇到新分数  s  和值  v ：</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="m_{\text{new}} = \max(m_{\text{old}}, s)"></span></p>
+<hr>
+<h3 id="5-关键公式总结"><a href="#5-关键公式总结" class="headerlink" title="5. 关键公式总结"></a>5. 关键公式总结</h3><p>维护三个量：<span class="math-tex" data-display="0" data-tex="m"></span>（最大值）、<span class="math-tex" data-display="0" data-tex="d"></span>（指数和）、<span class="math-tex" data-display="0" data-tex="O"></span>（加权输出）。</p>
+<p>遇到新分数 <span class="math-tex" data-display="0" data-tex="s"></span> 和值 <span class="math-tex" data-display="0" data-tex="v"></span>：</p>
+<p><span class="math-tex" data-display="0" data-tex="m_{\text{new}} = \max(m_{\text{old}}, s)"></span></p>
 <p><span class="math-tex math-display" data-display="1" data-tex="d_{\text{new}} = d_{\text{old}} \cdot e^{m_{\text{old}} - m_{\text{new}}} + e^{s - m_{\text{new}}}"></span></p>
 <p><span class="math-tex math-display" data-display="1" data-tex="O_{\text{new}} = O_{\text{old}} \cdot e^{m_{\text{old}} - m_{\text{new}}} + e^{s - m_{\text{new}}} \cdot v"></span></p>
-<p>最终输出： O &#x2F; d 。</p>
-<p>发布于 2026-09-29 18:06・浙江<br>找不到小批量加工？1件起做，精度0.005mm，全工艺支持<br>上海专业小批量多品种非标零件加工，提供四轴五轴CNC&#x2F;数控车&#x2F;慢丝&#x2F;3D打印服务。设备齐全，擅长不锈钢、铝、钛、塑料、陶瓷及稀有材料加工。单件起做，加工精度达0.005mm，3-10天快速交付，解决您的精密制造难题，欢迎咨询。查看详情上海专业小批量多品种非标零件加工，提供四轴五轴CNC&#x2F;数控车&#x2F;慢丝&#x2F;3D打印服务。设备齐全，擅长不锈钢、铝、钛、塑料、陶瓷及稀有材料加工。单件起做，加工精度达0.005mm，3-10天快速交付，解决您的精密制造难题，欢迎咨询。 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E6%B7%B1%E5%BA%A6%E5%AD%A6%E4%B9%A0%E6%9E%B6%E6%9E%84/%E6%9C%BA%E5%88%B6%E6%80%9D%E8%80%83/2026-XX-online-softmax-single-pass-numerical-stability/asset/af2b764574_v2-06d4547bb149a1405b7a7734974fd66d_xl.webp_source_d6434cab" alt="图片"><br>莱图加机械加工的广告</p>
-<p>​赞同 3​​添加评论​9 ​喜欢​分享</p>
-<p>​申请转载​​</p>
+<p>最终输出：<span class="math-tex" data-display="0" data-tex="O / d"></span>。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2088328408866502316">https://zhuanlan.zhihu.com/p/2088328408866502316</a></li>
 </ul>
@@ -371,7 +381,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Tue Dec 01。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

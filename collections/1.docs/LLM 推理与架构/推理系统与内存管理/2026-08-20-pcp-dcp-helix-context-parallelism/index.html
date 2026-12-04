@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -254,6 +256,18 @@
   <div class="toc-box__body">
     <ul class="toc-box__list">
       
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#PCP：解决长-Prompt-的-Prefill-延迟">PCP：解决长 Prompt 的 Prefill 延迟</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#DCP：解决长上下文-Decode-的-KV-Cache-瓶颈">DCP：解决长上下文 Decode 的 KV Cache 瓶颈</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Helix-Parallelism：解决-Attention-与-FFN-并行需求不一致">Helix Parallelism：解决 Attention 与 FFN 并行需求不一致</a>
+      </li>
+      
       <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
@@ -268,38 +282,28 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: PCP、DCP、Helix、上下文并行、prefill 并行 ｜ 主题：LLM 推理与架构&#x2F;推理系统与内存管理 ｜ 摘要：长上下文推理并行的三条路线总览——Prefill Context Parallel（PCP）、Decode Context Parallel（DCP）与 Helix 拓扑的背景、通信机制与选型对比。 ｜ 联系：推理系统目录长上下文并行线总览篇——与 PCP&#x2F;DCP 全景、KVPP LayerSplit、长上下文 PCP&#x2F;DCP&#x2F;TP 背景（姊妹篇）、Helmsman（调度侧）构成「总览-机制-调度」；与 DP Attention（DCP 解析）共享序列并行语境。</p>
 </blockquote>
-<p>长上下文推理并行：PCP、DCP 与 Helix<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%8E%A8%E7%90%86%E7%B3%BB%E7%BB%9F%E4%B8%8E%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/2026-08-20-pcp-dcp-helix-context-parallelism/asset/9a265ce3a3.jpg" alt="图片"><br>悟悠</p>
-<p>​关注他<br>在河之洲 等 25 人赞同了该文章</p>
-<p>​目录</p>
-<p>PCP（Prefill Context Parallelism）和 DCP（Decode Context Parallelism）都是沿序列维度切分的上下文并行：PCP 在 Prefill 阶段将长 Prompt 的 token 分配到多个设备并行计算 Attention，主要降低 TTFT；DCP 在 Decode 阶段将历史 KV Cache 沿序列维分片，每个设备只存储并读取部分 KV，再合并局部 Attention 结果，主要缓解长上下文的显存与带宽压力。Helix Parallelism 则是在 DCP&#x2F;KV Parallelism 基础上的混合并行方案：同一组 GPU 在 Attention 阶段按 KV Cache 做上下文并行，在 FFN&#x2F;MoE 阶段切换为 TP 或 TP×EP，并通过 A2A、Q 投影复制和通信计算重叠等优化降低开销。因此，PCP负责加速长 Prompt，DCP负责扩展长上下文 Decode，而 Helix进一步优化 DCP 与 TP&#x2F;EP 的组合执行。</p>
-<p>PCP：解决长 Prompt 的 Prefill 延迟PCP（Prefill Context Parallelism）主要解决长上下文输入在 Prefill 阶段计算量过大、TTFT 过高的问题。它沿序列维度将长 Prompt 切分到多个设备，使各设备并行计算部分 Attention，再通过通信合并结果，从而分摊长序列 Attention 的计算与显存开销，缩短用户等待首个输出 token 的时间。</p>
-<p>PCP 与 TP 的核心区别在于切分维度不同：TP 沿模型的隐藏维度或 Attention head 切分权重和计算，擅长分摊大模型的参数、FFN 计算与权重读取；PCP 则沿输入序列维度切分长 Prompt，直接将长序列 Attention 的计算分配到多张 GPU。长序列 Prefill 的主要瓶颈通常是随序列长度快速增长的 Attention 计算，而 TP 的扩展又受到 Attention head 数量和频繁集合通信的限制，增加 TP 规模并不能有效增加序列维度上的并行度，甚至可能因通信开销出现收益递减。因此，TP 主要解决“模型太大或单层计算太重”，PCP 则专门解决“Prompt 太长导致 TTFT 过高”。</p>
+<p>PCP（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=Prefill+Context+Parallelism&zhida_source=entity">Prefill Context Parallelism</a>）和 DCP（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=Decode+Context+Parallelism&zhida_source=entity">Decode Context Parallelism</a>）都是沿序列维度切分的上下文并行：PCP 在 Prefill 阶段将长 Prompt 的 token 分配到多个设备并行计算 Attention，主要降低 TTFT；DCP 在 Decode 阶段将历史 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=KV+Cache&zhida_source=entity">KV Cache</a> 沿序列维分片，每个设备只存储并读取部分 KV，再合并局部 Attention 结果，主要缓解长上下文的显存与带宽压力。<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=Helix+Parallelism&zhida_source=entity">Helix Parallelism</a> 则是在 DCP&#x2F;KV Parallelism 基础上的混合并行方案：同一组 GPU 在 Attention 阶段按 KV Cache 做上下文并行，在 FFN&#x2F;MoE 阶段切换为 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=TP&zhida_source=entity">TP</a> 或 TP×<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=EP&zhida_source=entity">EP</a>，并通过 A2A、Q 投影复制和<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=%E9%80%9A%E4%BF%A1%E8%AE%A1%E7%AE%97%E9%87%8D%E5%8F%A0&zhida_source=entity">通信计算重叠</a>等优化降低开销。因此，PCP负责加速长 Prompt，DCP负责扩展长上下文 Decode，而 Helix进一步优化 DCP 与 TP&#x2F;EP 的组合执行。</p>
+<h3 id="PCP：解决长-Prompt-的-Prefill-延迟"><a href="#PCP：解决长-Prompt-的-Prefill-延迟" class="headerlink" title="PCP：解决长 Prompt 的 Prefill 延迟"></a>PCP：解决长 Prompt 的 Prefill 延迟</h3><p>PCP（Prefill Context Parallelism）主要解决长上下文输入在 Prefill 阶段计算量过大、TTFT 过高的问题。它沿序列维度将长 Prompt 切分到多个设备，使各设备并行计算部分 Attention，再通过通信合并结果，从而分摊长序列 Attention 的计算与显存开销，缩短用户等待首个输出 token 的时间。</p>
+<p>PCP 与 TP 的核心区别在于切分维度不同：TP 沿模型的隐藏维度或 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=Attention+head&zhida_source=entity">Attention head</a> 切分权重和计算，擅长分摊大模型的参数、FFN 计算与权重读取；PCP 则沿输入序列维度切分长 Prompt，直接将长序列 Attention 的计算分配到多张 GPU。长序列 Prefill 的主要瓶颈通常是随序列长度快速增长的 Attention 计算，而 TP 的扩展又受到 Attention head 数量和频繁集合通信的限制，增加 TP 规模并不能有效增加序列维度上的并行度，甚至可能因通信开销出现收益递减。因此，TP 主要解决“模型太大或单层计算太重”，PCP 则专门解决“Prompt 太长导致 TTFT 过高”。</p>
 <p>PCP 对 MHA、GQA、MQA 和 MLA 的基本思路相同，都是沿序列维度切分长 Prompt，但通信数据和计算形态不同：MHA 中每个 Query head 都有独立的 KV head，KV 数据量最大，但 head 维度上的并行较充分；GQA 由多个 Query head 共享一组 KV head，MQA 则所有 Query head 共享单个 KV head，KV 通信量依次减小，但 TP 可利用的 KV-head 并行度也更低，因此序列维 PCP 的价值更加突出；MLA 不直接保存完整的 K&#x2F;V，而是保存压缩后的 latent KV，显存和通信量更小，但 Attention 包含 latent 解压、吸收或特殊投影，PCP 需要模型专用内核与结果合并逻辑。</p>
-<p>PCP激活按序列切分，权重默认复制，KV Cache 在 Prefill 时按序列产生，KV Cache存储不固定。</p>
-<p>当前 SGLang 中，DeepSeek V4 和 GLM 5.2 的 PCP 都使用 interleave 切分激活，但 KV Cache 默认不是按 interleave token 分片持久化：各 rank 先产生本地 token 的 KV，再通过 CP All-Gather 恢复为原始顺序，最终每个 CP rank 保存完整序列的 KV Cache。因此 PCP 默认降低 Prefill 计算量，却不会按 CP 倍数降低单卡 KV Cache 显存。两者的具体布局略有区别：</p>
+<p>PCP<strong>激活按序列切分，权重默认复制，KV Cache 在 Prefill 时按序列产生，KV Cache存储不固定。</strong></p>
+<p>当前 SGLang 中，DeepSeek V4 和 GLM 5.2 的 PCP 都使用 <code>interleave</code> 切分激活，但 <strong>KV Cache 默认不是按 interleave token 分片持久化</strong>：各 rank 先产生本地 token 的 KV，再通过 CP All-Gather 恢复为原始顺序，最终每个 CP rank 保存完整序列的 KV Cache。因此 PCP 默认降低 Prefill 计算量，却不会按 CP 倍数降低单卡 KV Cache 显存。两者的具体布局略有区别：</p>
 <ul>
-<li>DeepSeek V4：通常使用 unified_kv，每层缓存包含 SWA 的环形缓存区域，以及稀疏 Attention 使用的压缩 MLA KV 区域；All-Gather 后各 CP rank 都保存完整 KV，属于跨 rank 复制。</li>
-<li>GLM 5.2：默认同样保存完整的 MLA KV 和 DSA Indexer Key；但可启用 –enable-dsa-cache-layer-split，把 Transformer 层连续分配给不同 CP rank，每个 rank 只持有约 1&#x2F;\text{CP}  的层及一个远端层 scratch buffer。计算非本地层时，由 owner rank 广播对应层缓存。这是按层切分，不是按 token 切分。                 PCP rank 0       PCP rank 1       PCP rank 2       PCP rank 3<br>激活 [B,S,H]     token 0<del>S&#x2F;4      token S&#x2F;4</del>S&#x2F;2    token S&#x2F;2<del>3S&#x2F;4   token 3S&#x2F;4</del>S<br>权重 [H,H]       完整副本          完整副本          完整副本          完整副本<br>Prefill K&#x2F;V      对应 token 分片   对应 token 分片   对应 token 分片   对应 token 分片<br>在 PCP 中，All-Gather 和 Ring Attention 解决的都是“本地 Query 如何访问全局 K&#x2F;V”的问题：All-Gather 先把各 rank 的 K&#x2F;V 分片收集到每张 GPU，使每个 rank 获得完整 K&#x2F;V 后调用普通 Attention 内核，实现简单且便于复用 FlashAttention，但需要额外的完整 KV 显存，并且通信与计算通常难以充分重叠；Ring Attention 则保留本地 Query，让 K&#x2F;V 分片沿环形拓扑逐站传递，每收到一份 K&#x2F;V 就计算局部 Attention，并通过在线 Softmax&#x2F;LSE 累积精确结果，从而只需保存局部 KV，且可以重叠通信与计算，更适合超长序列和跨节点扩展，但对因果负载均衡、变长 Batch、Paged KV Cache 以及 MLA&#x2F;DSA 等特殊 Attention 结构的内核支持要求更高。</li>
+<li><strong>DeepSeek V4</strong>：通常使用 <code>unified_kv</code>，每层缓存包含 SWA 的环形缓存区域，以及稀疏 Attention 使用的压缩 MLA KV 区域；All-Gather 后各 CP rank 都保存完整 KV，属于跨 rank 复制。</li>
+<li><strong>GLM 5.2</strong>：默认同样保存完整的 MLA KV 和 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=DSA&zhida_source=entity">DSA</a> Indexer Key；但可启用 <code>--enable-dsa-cache-layer-split</code>，把 Transformer 层连续分配给不同 CP rank，每个 rank 只持有约 <span class="math-tex" data-display="0" data-tex="1/\text{CP}"></span> 的层及一个远端层 scratch buffer。计算非本地层时，由 owner rank 广播对应层缓存。这是<strong>按层切分</strong>，不是按 token 切分。</li>
 </ul>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">                 PCP rank 0       PCP rank 1       PCP rank 2       PCP rank 3</span><br><span class="line">激活 [B,S,H]     token 0~S/4      token S/4~S/2    token S/2~3S/4   token 3S/4~S</span><br><span class="line">权重 [H,H]       完整副本          完整副本          完整副本          完整副本</span><br><span class="line">Prefill K/V      对应 token 分片   对应 token 分片   对应 token 分片   对应 token 分片</span><br></pre></td></tr></table></figure>
+
+<p>在 PCP 中，All-Gather 和 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=Ring+Attention&zhida_source=entity">Ring Attention</a> 解决的都是“本地 Query 如何访问全局 K&#x2F;V”的问题：All-Gather 先把各 rank 的 K&#x2F;V 分片收集到每张 GPU，使每个 rank 获得完整 K&#x2F;V 后调用普通 Attention 内核，实现简单且便于复用 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=FlashAttention&zhida_source=entity">FlashAttention</a>，但需要额外的完整 KV 显存，并且通信与计算通常难以充分重叠；Ring Attention 则保留本地 Query，让 K&#x2F;V 分片沿<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=281812969&content_type=Article&match_order=1&q=%E7%8E%AF%E5%BD%A2%E6%8B%93%E6%89%91&zhida_source=entity">环形拓扑</a>逐站传递，每收到一份 K&#x2F;V 就计算局部 Attention，并通过在线 Softmax&#x2F;LSE 累积精确结果，从而只需保存局部 KV，且可以重叠通信与计算，更适合超长序列和跨节点扩展，但对因果负载均衡、变长 Batch、Paged KV Cache 以及 MLA&#x2F;DSA 等特殊 Attention 结构的内核支持要求更高。</p>
 <p>在 SGLang 中，LLM 的 PCP 当前主要采用 All-Gather：各 rank 按 Zigzag 或 Interleave 切分 Prompt，先收集并恢复完整 K&#x2F;V，再复用 FlashAttention、FlashMLA 或 DSA 等现有 Attention 内核，模型覆盖和工程稳定性较好，但会产生完整 KV 的临时显存与集合通信开销；Ring Attention 目前主要用于 SGLang Diffusion，通过让 K&#x2F;V 分片在 rank 间逐站传递并在线合并 Attention 结果，减少单卡 KV 占用并支持通信计算重叠，但尚未成为自回归 LLM PCP 的通用路径，因为还需适配因果 Attention、变长 Batch、Paged KV Cache、PD 传输以及 MLA&#x2F;DSA 等模型专用结构。</p>
-<p>DCP：解决长上下文 Decode 的 KV Cache 瓶颈DCP（Decode Context Parallelism）主要解决 Decode 阶段 KV Cache 占用大、读取带宽高的问题。随着上下文增长，每生成一个 token 都需要访问不断扩大的历史 KV Cache；DCP 将 KV Cache 沿序列维度分片到多个设备，每个设备只存储并读取其中一部分，计算局部 Attention 后再合并结果，从而提升可承载的上下文长度和并发量，并降低单卡的 KV 读取压力。</p>
+<h3 id="DCP：解决长上下文-Decode-的-KV-Cache-瓶颈"><a href="#DCP：解决长上下文-Decode-的-KV-Cache-瓶颈" class="headerlink" title="DCP：解决长上下文 Decode 的 KV Cache 瓶颈"></a>DCP：解决长上下文 Decode 的 KV Cache 瓶颈</h3><p>DCP（Decode Context Parallelism）主要解决 Decode 阶段 KV Cache 占用大、读取带宽高的问题。随着上下文增长，每生成一个 token 都需要访问不断扩大的历史 KV Cache；DCP 将 KV Cache 沿序列维度分片到多个设备，每个设备只存储并读取其中一部分，计算局部 Attention 后再合并结果，从而提升可承载的上下文长度和并发量，并降低单卡的 KV 读取压力。</p>
 <p>DCP 与 TP 的核心区别在于 KV Cache 的切分维度不同：TP 沿隐藏维度或 Attention head 切分权重和计算，每个 rank 负责部分 Query&#x2F;KV head，但通常仍需保存这些 head 对应的完整历史序列；当 GQA、MQA 或 MLA 的 KV head 数少于 TP 规模时，KV Cache 还可能在多个 rank 间复制。DCP 则沿序列维度切分同一请求的 KV Cache，每个 rank 只保存并读取一部分历史 token，计算局部 Attention 后再通过 LSE merge 等通信得到完整结果。因此，TP 主要解决模型权重和单层计算的分摊问题，DCP 主要解决长上下文 Decode 中 KV Cache 的容量与读取带宽瓶颈，并且二者可以组合使用。</p>
 <p>DCP 对 MHA、GQA、MQA 和 MLA 的基本方式相同，都是沿序列维度切分历史 KV Cache，但收益和通信方式不同：MHA 的 KV head 较多，本身可通过 TP 按 head 有效切分，因此 DCP 主要用于进一步扩展上下文容量；GQA 和 MQA 的 KV head 较少，扩大 TP 时容易复制 KV Cache，DCP 能消除这种冗余，收益通常更明显，但各 rank 需要获得相应 Query，并合并对不同 KV 序列分片计算出的局部结果；MLA 保存的是压缩 latent KV，单 token 占用已经较小，但超长上下文下仍受容量和读取带宽限制，DCP 会继续沿序列切分 latent KV，并依赖 MLA 专用内核、Q 投影处理和 LSE merge。</p>
 <p>DCP 主要沿序列维切分 KV Cache，每个 rank 只存储并读取部分历史 token；输入激活通常在各 rank 间复制，Query 则有两种布局：Q 投影权重按 TP 切分时，各 rank 先计算局部 Q，再通过 All-Gather 得到完整 Q；或者直接复制 Q 投影权重，在每个 rank 本地生成完整 Q，以省去通信。随后，各 rank 使用完整 Q 和本地 KV 分片计算局部 Attention，并通过 LSE merge、A2A 或 AG+RS 合并最终结果；FFN 等其他权重仍按 TP&#x2F;EP 切分。</p>
-<p>方案一：Q 权重切分 + All-Gather Q<br>                    DCP rank 0        DCP rank 1        DCP rank 2        DCP rank 3<br>输入激活 [B,1,H]     完整激活           完整激活           完整激活           完整激活<br>Q 权重 [H,H]         Wq 第 1&#x2F;4         Wq 第 2&#x2F;4         Wq 第 3&#x2F;4         Wq 第 4&#x2F;4<br>本地 Q               Q heads 第 1&#x2F;4    Q heads 第 2&#x2F;4    Q heads 第 3&#x2F;4    Q heads 第 4&#x2F;4<br>Attention 前         └────────────── All-Gather 完整 Q ────────────────┘<br>每个 rank 的 Q        完整 Q             完整 Q             完整 Q             完整 Q</p>
-<p>K Cache 存储          K[0],K[4],…     K[1],K[5],…     K[2],K[6],…     K[3],K[7],…<br>V Cache 存储          V[0],V[4],…     V[1],V[5],…     V[2],V[6],…     V[3],V[7],…<br>Attention 计算        本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果<br>最终输出              └──────────── LSE merge &#x2F; A2A &#x2F; AG+RS ────────────┘</p>
-<p>方案二：复制 Q 权重，直接生成完整 Q</p>
-<pre><code>                DCP rank 0        DCP rank 1        DCP rank 2        DCP rank 3
-</code></pre>
-<p>输入激活 [B,1,H]     完整激活           完整激活           完整激活           完整激活<br>Q 权重 [H,H]         完整 Wq            完整 Wq            完整 Wq            完整 Wq<br>本地 Q               完整 Q             完整 Q             完整 Q             完整 Q<br>Attention 前         无需 All-Gather Q</p>
-<p>K Cache 存储          K[0],K[4],…     K[1],K[5],…     K[2],K[6],…     K[3],K[7],…<br>V Cache 存储          V[0],V[4],…     V[1],V[5],…     V[2],V[6],…     V[3],V[7],…<br>Attention 计算        本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果<br>最终输出              └──────────── LSE merge &#x2F; A2A &#x2F; AG+RS ────────────┘<br>以 Kimi K3 的 DCP&#x3D;4 为例，MLA 层的压缩 KV Cache 按 token 位置交错存储，Q 投影权重默认在各 DCP rank 复制，从而每张卡直接生成完整 Query；各 rank 使用完整 Query 和本地 latent KV 计算局部 Attention，再通过 A2A 合并输出。</p>
-<p>Helix Parallelism：解决 Attention 与 FFN 并行需求不一致Helix Parallelism 主要解决 Decode 阶段 Attention 和 FFN&#x2F;MoE 适合不同并行策略的问题。长上下文 Attention 受 KV Cache 容量和带宽限制，更适合采用 DCP&#x2F;KV Parallelism；FFN 则受模型权重读取和计算吞吐限制，更适合采用 TP 或 TP×EP。Helix 让同一组 GPU 在 Attention 阶段执行上下文并行，在 FFN&#x2F;MoE 阶段切换为 TP&#x2F;EP，并结合高效通信与计算重叠，避免固定使用一种并行方式造成的资源浪费。</p>
-<p>发布于 2026-08-20 21:26・北京<br>推理</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%8E%A8%E7%90%86%E7%B3%BB%E7%BB%9F%E4%B8%8E%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/2026-08-20-pcp-dcp-helix-context-parallelism/asset/b5a8e49158.jpg" alt="图片"><br>【别再卷写作了！】AI短剧才是普通人的提款机！我亲测30天，净赚6800，全套方法摊开给你看！<br>刚刚到账6800稿费！爽翻了！ 本人大厂牛马，纯新人，上上个月开始从0学习短剧创作！第一次投稿甚至连一卡是什么都不知道，抱…刚刚到账6800稿费！爽翻了！ 本人大厂牛马，纯新人，上上个月开始从0学习短剧创作！第一次投稿甚至连一卡是什么都不知道，抱…</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%8E%A8%E7%90%86%E7%B3%BB%E7%BB%9F%E4%B8%8E%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/2026-08-20-pcp-dcp-helix-context-parallelism/asset/23345e5710.jpg" alt="图片"><br>技能研究所</p>
-<p>50+咨询</p>
-<p>​赞同 25​​添加评论​64 ​喜欢​分享</p>
-<p>​申请转载​​</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line">方案一：Q 权重切分 + All-Gather Q</span><br><span class="line">                    DCP rank 0        DCP rank 1        DCP rank 2        DCP rank 3</span><br><span class="line">输入激活 [B,1,H]     完整激活           完整激活           完整激活           完整激活</span><br><span class="line">Q 权重 [H,H]         Wq 第 1/4         Wq 第 2/4         Wq 第 3/4         Wq 第 4/4</span><br><span class="line">本地 Q               Q heads 第 1/4    Q heads 第 2/4    Q heads 第 3/4    Q heads 第 4/4</span><br><span class="line">Attention 前         └────────────── All-Gather 完整 Q ────────────────┘</span><br><span class="line">每个 rank 的 Q        完整 Q             完整 Q             完整 Q             完整 Q</span><br><span class="line"></span><br><span class="line">K Cache 存储          K[0],K[4],...     K[1],K[5],...     K[2],K[6],...     K[3],K[7],...</span><br><span class="line">V Cache 存储          V[0],V[4],...     V[1],V[5],...     V[2],V[6],...     V[3],V[7],...</span><br><span class="line">Attention 计算        本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果</span><br><span class="line">最终输出              └──────────── LSE merge / A2A / AG+RS ────────────┘</span><br><span class="line"></span><br><span class="line">方案二：复制 Q 权重，直接生成完整 Q</span><br><span class="line"></span><br><span class="line">                    DCP rank 0        DCP rank 1        DCP rank 2        DCP rank 3</span><br><span class="line">输入激活 [B,1,H]     完整激活           完整激活           完整激活           完整激活</span><br><span class="line">Q 权重 [H,H]         完整 Wq            完整 Wq            完整 Wq            完整 Wq</span><br><span class="line">本地 Q               完整 Q             完整 Q             完整 Q             完整 Q</span><br><span class="line">Attention 前         无需 All-Gather Q</span><br><span class="line"></span><br><span class="line">K Cache 存储          K[0],K[4],...     K[1],K[5],...     K[2],K[6],...     K[3],K[7],...</span><br><span class="line">V Cache 存储          V[0],V[4],...     V[1],V[5],...     V[2],V[6],...     V[3],V[7],...</span><br><span class="line">Attention 计算        本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果   本地 KV 局部结果</span><br><span class="line">最终输出              └──────────── LSE merge / A2A / AG+RS ────────────┘</span><br></pre></td></tr></table></figure>
+
+<p>以 Kimi K3 的 DCP&#x3D;4 为例，MLA 层的压缩 KV Cache 按 token 位置交错存储，Q 投影权重默认在各 DCP rank 复制，从而每张卡直接生成完整 Query；各 rank 使用完整 Query 和本地 latent KV 计算局部 Attention，再通过 A2A 合并输出。</p>
+<h3 id="Helix-Parallelism：解决-Attention-与-FFN-并行需求不一致"><a href="#Helix-Parallelism：解决-Attention-与-FFN-并行需求不一致" class="headerlink" title="Helix Parallelism：解决 Attention 与 FFN 并行需求不一致"></a>Helix Parallelism：解决 Attention 与 FFN 并行需求不一致</h3><p>Helix Parallelism 主要解决 Decode 阶段 Attention 和 FFN&#x2F;MoE 适合不同并行策略的问题。长上下文 Attention 受 KV Cache 容量和带宽限制，更适合采用 DCP&#x2F;KV Parallelism；FFN 则受模型权重读取和计算吞吐限制，更适合采用 TP 或 TP×EP。Helix 让同一组 GPU 在 Attention 阶段执行上下文并行，在 FFN&#x2F;MoE 阶段切换为 TP&#x2F;EP，并结合高效通信与计算重叠，避免固定使用一种并行方式造成的资源浪费。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2073870750159737278">https://zhuanlan.zhihu.com/p/2073870750159737278</a></li>
 </ul>
@@ -346,7 +350,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -441,6 +445,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>

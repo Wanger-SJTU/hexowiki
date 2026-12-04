@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,26 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#背景">背景</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#实验环境">实验环境</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#实验内容">实验内容</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#一个例子">一个例子</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#总结">总结</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,45 +288,331 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: GPU 预取、L2、访存行为、实测 ｜ 主题：计算机体系结构&#x2F;Cache 与内存层次 ｜ 摘要：NVIDIA GPU L2 硬件预取的触发条件与行为特征实测。 ｜ 联系：与 L2 prefetch（NV&#x2F;昇腾论文）、硬件预取三部曲（CPU 侧）构成「GPU 实测-论文-CPU 理论」预取谱系；GEMM 目录流水线篇为访存模式应用侧。</p>
 </blockquote>
-<p>NVIDIA GPU Prefetch行为分析<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/489f4e18d5.jpg" alt="图片"><br>Anonymous</p>
-<p>AI Infra&#x2F;MLSys Performance</p>
-<p>​关注他<br>JerryYin777、melonedo 等 371 人赞同了该文章</p>
-<p>背景近期，工作内容上的一些变动促使我更加关注一些算子层面的性能分析与优化工作。在优化一个MoE算子的性能时，我和同事们注意到，Nvidia GPU在使用LDG指令从Global Memory中加载数据到寄存器时，可以通过内联PTX的方式为ld.global指令设置level::prefetch_size这个qualifier，在生成SASS汇编指令时，可以生成具有L2 Prefetch Modifier的LDG指令（关于SASS汇编指令的细节，可以参考reed大佬的文章）。因此，我们尝试在Kernel代码中使用这个特性，但是在效果上，我们却并未观察到预期的性能提升。因此，在空闲的时候，我做了一些实验，基于ncu简要的分析了一下近几代Nvidia GPU架构的Prefetch行为。我将实验的内容和结果记录于本文当中，以供相关的同学进行参考，若文中有不严谨的地方，也欢迎大家在评论区批评指正。</p>
-<p>注：本文中所有的实验代码均已上传至Github——<a target="_blank" rel="noopener" href="https://github.com/HydraQYH/cuda_prefetch_experiment">https://github.com/HydraQYH/cuda_prefetch_experiment</a></p>
-<p>实验环境本文中的实验对比了三种架构的GPU：</p>
-<ul>
+<h2 id="背景"><a href="#背景" class="headerlink" title="背景"></a>背景</h2><p>近期，工作内容上的一些变动促使我更加关注一些算子层面的性能分析与优化工作。在优化一个MoE算子的性能时，我和同事们注意到，Nvidia GPU在使用<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=LDG%E6%8C%87%E4%BB%A4&zhida_source=entity">LDG指令</a>从Global Memory中加载数据到寄存器时，可以通过内联PTX的方式为<code>ld.global</code>指令设置<code>level::prefetch_size</code>这个<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/parallel-thread-execution/%23data-movement-and-conversion-instructions-ld">qualifier</a>，在生成<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=SASS%E6%B1%87%E7%BC%96%E6%8C%87%E4%BB%A4&zhida_source=entity">SASS汇编指令</a>时，可以生成具有<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=L2+Prefetch+Modifier&zhida_source=entity">L2 Prefetch Modifier</a>的LDG指令（关于SASS汇编指令的细节，可以参考reed大佬的<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/692445145">文章</a>）。因此，我们尝试在Kernel代码中使用这个特性，但是在效果上，我们却并未观察到预期的性能提升。因此，在空闲的时候，我做了一些实验，基于ncu简要的分析了一下近几代Nvidia GPU架构的Prefetch行为。我将实验的内容和结果记录于本文当中，以供相关的同学进行参考，若文中有不严谨的地方，也欢迎大家在评论区批评指正。</p>
+<p>注：本文中所有的实验代码均已上传至Github——<a href="https://link.zhihu.com/?target=https://github.com/HydraQYH/cuda_prefetch_experiment">https://github.com/HydraQYH/cuda_prefetch_experiment</a></p>
+<h2 id="实验环境"><a href="#实验环境" class="headerlink" title="实验环境"></a>实验环境</h2><p>本文中的实验对比了三种架构的GPU：</p>
+<ol>
 <li>A100 – SM80 Ampere架构</li>
 <li>L4 – SM89 Ada架构</li>
-<li>H20 – SM90 Hopper架构实验内容CUDA&#x2F;PTX编程模型是一种SIMT编程模型，编写Kernel代码时，我们是以单个Thread的视角进行编程的。当我们对加载数据的操作有一些特殊的要求时（比如设置Cache Operator，指定缓存逐出策略），我们可以通过内联PTX的方法以满足我们的需求。使用内联PTX时，可以通过设置ld.global指令的type qualifier指定单个线程要加载的数据类型和大小。其中，数据的大小以bit为单位，可以指定为8bits，16bits，32bits，64bits，128bits等。由PTX指令生成SASS汇编指令时，即可生成具有不同Access Size的LDG指令。</li>
-</ul>
-<p>虽然从SIMT编程的视角来看，每个Thread都是独立的，但是GPU硬件在运行Kernel时，是以warp为最基本的执行单元进行调度的，执行访存指令时，实际上也是以warp为一个整体，将warp内所有激活线程的访存请求汇聚成一个单一的request，向相关硬件单元发送。请求的数据在Global Memory中是以sector为基本单元存储的，一个sector是一个对齐的32Byte的数据Chunk，一个单一的request通常会请求多个sector，这些sector会经由L1&#x2F;L2 Cache传输给GPU的SM，在L1&#x2F;L2 Cache中，4个sector组成一个128Byte的Cache Line。关于这部分细节，大家可以参考ncu的文档中关于访存模型的部分。</p>
-<p>在真实的CUDA Kernel中，加载数据时通常会尽可能的使用较大的Access Size，并使一个warp内的激活线程访问连续的地址空间（Coalesced Access to Global Memory），以提升有效显存带宽（Effective Bandwidth）。常用的Access Size有32bits，64bits，128bits等。如果一个warp内的激活线程访问连续的32bits，64bits，128bits的数据，那么从warp的整体角度来说，一个warp将会访问连续的128Byte，256Byte，512Byte的数据。</p>
+<li><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=H20&zhida_source=entity">H20</a> – SM90 Hopper架构</li>
+</ol>
+<h2 id="实验内容"><a href="#实验内容" class="headerlink" title="实验内容"></a>实验内容</h2><p>CUDA&#x2F;PTX编程模型是一种<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=SIMT%E7%BC%96%E7%A8%8B%E6%A8%A1%E5%9E%8B&zhida_source=entity">SIMT编程模型</a>，编写Kernel代码时，我们是以单个Thread的视角进行编程的。当我们对加载数据的操作有一些特殊的要求时（比如设置<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/parallel-thread-execution/%23cache-operators">Cache Operator</a>，指定<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/parallel-thread-execution/%23cache-eviction-priority-hints">缓存逐出策略</a>），我们可以通过内联PTX的方法以满足我们的需求。使用内联PTX时，可以通过设置ld.global指令的type qualifier指定单个线程要加载的数据类型和大小。其中，数据的大小以bit为单位，可以指定为8bits，16bits，32bits，64bits，128bits等。由PTX指令生成SASS汇编指令时，即可生成具有不同Access Size的LDG指令。</p>
+<p>虽然从SIMT编程的视角来看，每个Thread都是独立的，但是GPU硬件在运行Kernel时，是以warp为最基本的执行单元进行调度的，执行访存指令时，实际上也是以warp为一个整体，将warp内所有激活线程的访存请求汇聚成一个单一的request，向相关硬件单元发送。请求的数据在Global Memory中是以sector为基本单元存储的，一个sector是一个对齐的32Byte的数据Chunk，一个单一的request通常会请求多个sector，这些sector会经由<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=L1/L2+Cache&zhida_source=entity">L1&#x2F;L2 Cache</a>传输给GPU的SM，在L1&#x2F;L2 Cache中，4个sector组成一个128Byte的Cache Line。关于这部分细节，大家可以参考ncu的文档中关于<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html%23id28">访存模型</a>的部分。</p>
+<p>在真实的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=CUDA+Kernel&zhida_source=entity">CUDA Kernel</a>中，加载数据时通常会尽可能的使用较大的Access Size，并使一个warp内的激活线程访问连续的地址空间（<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html%23coalesced-access-to-global-memory">Coalesced Access to Global Memory</a>），以提升<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html%23effective-bandwidth-calculation">有效显存带宽（Effective Bandwidth）</a>。常用的Access Size有32bits，64bits，128bits等。如果一个warp内的激活线程访问连续的32bits，64bits，128bits的数据，那么从warp的整体角度来说，一个warp将会访问连续的128Byte，256Byte，512Byte的数据。</p>
 <p>为了更容易的观察Prefetch的行为，我们希望执行具有不同Access Size的LDG指令时，都只加载一个cache line大小（128Byte）的数据，因此，对于Access Size为32bits的LDG指令，我们正常激活一个warp内所有的线程即可，但是对于Access Size为64bits和128bits的LDG指令，我们就需要分别的只激活一个warp内的16个线程（half warp）和8个线程（quarter warp）。</p>
-<p>最终，我们设计的实验程序如下：仅launch一个warp&#x2F;half warp&#x2F;quarter warp，首先执行一条带有Prefetch功能的LDG指令加载128Byte的数据，然后sleep一小段时间等待相关的加载操作彻底完成，然后执行两条普通的LDG指令加载接下来的两段连续的128Byte的数据，基于ncu观察L2 Cache中sector的命中率，以分析第一条带有Prefetch功能的LDG指令是否真的预取了接下来的数据。</p>
+<p>最终，我们设计的实验程序如下：仅launch一个warp&#x2F;<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=2&q=half+warp&zhida_source=entity">half warp</a>&#x2F;<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=2&q=quarter+warp&zhida_source=entity">quarter warp</a>，首先执行一条带有Prefetch功能的LDG指令加载128Byte的数据，然后sleep一小段时间等待相关的加载操作彻底完成，然后执行两条普通的LDG指令加载接下来的两段连续的128Byte的数据，基于ncu观察L2 Cache中sector的命中率，以分析第一条带有Prefetch功能的LDG指令是否真的预取了接下来的数据。</p>
 <p>示例代码如下：</p>
-<p><strong>device</strong> __always_inline float4 ldg_f32v4_prefetch_256B(const float4 *ptr) {<br>  float4 ret;<br>  asm volatile (“ld.global.L2::256B.v4.f32 {%0,%1,%2,%3}, [%4];”  : “&#x3D;f”(ret.x), “&#x3D;f”(ret.y), “&#x3D;f”(ret.z), “&#x3D;f”(ret.w) : “l”(ptr));<br>  return ret;<br>}</p>
-<p><strong>global</strong><br>void prefetch_kernel_load_128_prefetch_256(const float* in, float* out) {<br>  const float4* value_0_ptr &#x3D; reinterpret_cast const float4* (in);<br>  float4 value_0 &#x3D; ldg_f32v4_prefetch_256B(value_0_ptr + threadIdx.x);<br>  __nanosleep(1000000);  &#x2F;&#x2F; Sleep 1us<br>  float4 value_1 &#x3D; value_0_ptr[threadIdx.x + blockDim.x * 1];<br>  float4 value_2 &#x3D; value_0_ptr[threadIdx.x + blockDim.x * 2];<br>  &#x2F;&#x2F; …<br>}</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">__device__ __always_inline float4 ldg_f32v4_prefetch_256B(const float4 *ptr) &#123;</span><br><span class="line">  float4 ret;</span><br><span class="line">  asm volatile (&quot;ld.global.L2::256B.v4.f32 &#123;%0,%1,%2,%3&#125;, [%4];&quot;  : &quot;=f&quot;(ret.x), &quot;=f&quot;(ret.y), &quot;=f&quot;(ret.z), &quot;=f&quot;(ret.w) : &quot;l&quot;(ptr));</span><br><span class="line">  return ret;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">__global__</span><br><span class="line">void prefetch_kernel_load_128_prefetch_256(const float* in, float* out) &#123;</span><br><span class="line">  const float4* value_0_ptr = reinterpret_cast&lt;const float4*&gt;(in);</span><br><span class="line">  float4 value_0 = ldg_f32v4_prefetch_256B(value_0_ptr + threadIdx.x);</span><br><span class="line">  __nanosleep(1000000);  // Sleep 1us</span><br><span class="line">  float4 value_1 = value_0_ptr[threadIdx.x + blockDim.x * 1];</span><br><span class="line">  float4 value_2 = value_0_ptr[threadIdx.x + blockDim.x * 2];</span><br><span class="line">  // ...</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
 <p>我们在前文提到的三种GPU架构上进行了实验，实验结果如下表所示：</p>
-<p>ThreadsLDG Access Size(bits)level::prefetch_sizeNext 64ByteNext 128ByteNext 256ByteA100(SM80)3232L2::64BMissMissMissA100(SM80)3232L2::128BMissMissMissA100(SM80)3223L2::256BMissMissMissA100(SM80)1664L2::64BMissMissMissA100(SM80)1664L2::128BMissMissMissA100(SM80)1664L2::256BMissMissMissA100(SM80)8128L2::64BMissMissMissA100(SM80)8128L2::128BMissMissMissA100(SM80)8128L2::256BMissMissMissL4(SM89)3232L2::64BMissMissMissL4(SM89)3232L2::128BMissMissMissL4(SM89)3232L2::256BMissMissMissL4(SM89)1664L2::64BMissMissMissL4(SM89)1664L2::128BMissMissMissL4(SM89)1664L2::256BMissMissMissL4(SM89)8128L2::64BMissMissMissL4(SM89)8128L2::128BMissMissMissL4(SM89)8128L2::256BMissMissMissH20(SM90)3232L2::64BMissMissMissH20(SM90)3232L2::128BMissMissMissH20(SM90)3232L2::256BMissMissMissH20(SM90)1664L2::64BMissMissMissH20(SM90)1664L2::128BMissMissMissH20(SM90)1664L2::256BHitHitMissH20(SM90)8128L2::64BMissMissMissH20(SM90)8128L2::128BMissMissMissH20(SM90)8128L2::256BHitHitMiss基于以上表格可以发现，绝大多数情况下，level::prefetch_size这个qualifier并没有起作用。只有在H20上使用half warp&#x2F;quarter warp执行Access Size为64bits&#x2F;128bits的LDG指令时，设置level::prefetch_size为L2::256B，才会预取接下来的128Byte数据。 如果我们观察ncu中的Memory Tables，可以发现在预取生效时，发送到L2 Cache的requests会增多，如下图所示：</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/bbb0dc08a6.jpg" alt="图片"><br>图1:未设置Prefetch时的L2 Cache统计数据<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/928c71f707.jpg" alt="图片"><br>图2:设置Prefetch为256Byte时的L2 Cache统计数据一个例子既然我们已经知道了GPU硬件什么时候会发生预取行为，那么接下来我们构造一个简单的例子来验证预取对性能的影响。</p>
-<p>我们设计了一个程序，在H20上进行实验，对一个Tensor执行一个Pointwise的tanh激活操作，然后进行一个Sum操作，基于Pytorch的代码如下：</p>
-<p>torch.sum(torch.tanh(x))<br>现在，我们基于手写CUDA Kernel来实现上述操作，不过，由于需要Sum的数据量较大，我们并不在Kernel内部一次性完成全局的Sum操作，而是在每一个ThreadBlock内部做一个局部的Sum操作，并将局部Sum操作的结果写入Global Memory，后续的全局Sum操作则由另一个Kernel完成，这也是处理大规模数据规约的常用办法。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Threads</th>
+<th>LDG Access Size(bits)</th>
+<th>level::prefetch_size</th>
+<th>Next 64Byte</th>
+<th>Next 128Byte</th>
+<th>Next 256Byte</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A100(SM80)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>32</td>
+<td>23</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>A100(SM80)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>L4(SM89)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>32</td>
+<td>32</td>
+<td>L2::256B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>16</td>
+<td>64</td>
+<td>L2::256B</td>
+<td>Hit</td>
+<td>Hit</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::64B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::128B</td>
+<td>Miss</td>
+<td>Miss</td>
+<td>Miss</td>
+</tr>
+<tr>
+<td>H20(SM90)</td>
+<td>8</td>
+<td>128</td>
+<td>L2::256B</td>
+<td>Hit</td>
+<td>Hit</td>
+<td>Miss</td>
+</tr>
+</tbody></table>
+<p>基于以上表格可以发现，绝大多数情况下，<code>level::prefetch_size</code>这个qualifier并没有起作用。只有在H20上使用half warp&#x2F;quarter warp执行Access Size为64bits&#x2F;128bits的LDG指令时，设置<code>level::prefetch_size</code>为<code>L2::256B</code>，才会预取接下来的128Byte数据。 如果我们观察ncu中的Memory Tables，可以发现在预取生效时，发送到L2 Cache的requests会增多，如下图所示：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/3cc5f86f22.jpg" alt="图片"></p>
+<blockquote>
+<p>图1:未设置Prefetch时的L2 Cache统计数据</p>
+</blockquote>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/67f668d445.jpg" alt="图片"></p>
+<blockquote>
+<p>图2:设置Prefetch为256Byte时的L2 Cache统计数据</p>
+</blockquote>
+<h2 id="一个例子"><a href="#一个例子" class="headerlink" title="一个例子"></a>一个例子</h2><p>既然我们已经知道了GPU硬件什么时候会发生预取行为，那么接下来我们构造一个简单的例子来验证预取对性能的影响。</p>
+<p>我们设计了一个程序，在H20上进行实验，对一个Tensor执行一个<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=252275501&content_type=Article&match_order=1&q=Pointwise&zhida_source=entity">Pointwise</a>的tanh激活操作，然后进行一个Sum操作，基于Pytorch的代码如下：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">torch.sum(torch.tanh(x))</span><br></pre></td></tr></table></figure>
+
+<p>现在，我们基于手写CUDA Kernel来实现上述操作，不过，由于需要Sum的数据量较大，我们并不在Kernel内部一次性完成全局的Sum操作，而是在每一个ThreadBlock内部做一个局部的Sum操作，并将局部Sum操作的结果写入Global Memory，后续的全局Sum操作则由另一个Kernel完成，这也是处理大规模数据规约的常用办法。</p>
 <p>执行Pointwise的tanh操作时，我们将所有的线程以8个线程（quarter warp）为一组进行划分，每一组线程通过循环处理连续的4 x 8 x LOOP_COUNT个float元素，每一次循环当中，每个线程处理一个float4类型的元素，8个线程一共处理连续的32个float类型的元素，循环LOOP_COUNT次后，即可完成4 x 8 x LOOP_COUNT个float元素的处理，在我们的代码中，模板参数LOOP_COUNT设定为64，也就是说，每一组线程处理连续的2048个float元素。</p>
-<p>每一次循环中，每组线程通过执行Access Size为128bits的LDG指令加载128Byte的数据（32个float元素），我们可以通过内联PTX的方式指定level::prefetch_size为L2::256B ，以要求生成的LDG指令预取接下来的128Byte数据到L2 Cache中，同时，设置一组对照实验，使用不带Prefetch的普通LDG指令，对比两个Kernel的性能，其示例代码如下：</p>
-<p><strong>device</strong> __always_inline float4 ldg_f32v4_prefetch_256B(const float4 *ptr) {<br>  float4 ret;<br>  asm volatile (“ld.global.L2::256B.v4.f32 {%0,%1,%2,%3}, [%4];”  : “&#x3D;f”(ret.x), “&#x3D;f”(ret.y), “&#x3D;f”(ret.z), “&#x3D;f”(ret.w) : “l”(ptr));<br>  return ret;<br>}</p>
-<p>template int CG_SIZE, int LOOP_COUNT<br><strong>global</strong> void prefetch_kernel(const float* in, float* out) {<br>  int thread_offset &#x3D; blockIdx.x * blockDim.x + threadIdx.x;</p>
-<p>  int group_id &#x3D; thread_offset &#x2F; CG_SIZE;<br>  int thread_id &#x3D; thread_offset % CG_SIZE;</p>
-<p>  constexpr int elements_per_group &#x3D; 4 * CG_SIZE * LOOP_COUNT;  &#x2F;&#x2F; unit: float<br>  const float4* ptr &#x3D; reinterpret_cast const float4* (in + elements_per_group * group_id) + thread_id;<br>  float sum &#x3D; 0.0;<br>  for (int i &#x3D; 0; i   LOOP_COUNT; i++) {<br>#ifdef PREFETCH_256<br>    float4 vals &#x3D; ldg_f32v4_prefetch_256B(ptr);<br>#else<br>    float4 vals &#x3D; *ptr;<br>#endif<br>    &#x2F;&#x2F; tanh<br>    sum +&#x3D; tanh(vals.x);<br>    sum +&#x3D; tanh(vals.y);<br>    sum +&#x3D; tanh(vals.z);<br>    sum +&#x3D; tanh(vals.w);<br>    ptr +&#x3D; CG_SIZE;<br>  }</p>
-<p>  sum &#x3D; blockReduceSum(sum);<br>  if(threadIdx.x &#x3D;&#x3D; 0) {<br>    out[blockIdx.x] &#x3D; sum;<br>  }<br>}</p>
+<p>每一次循环中，每组线程通过执行Access Size为128bits的LDG指令加载128Byte的数据（32个float元素），我们可以通过内联PTX的方式指定<code>level::prefetch_size</code>为<code>L2::256B</code> ，以要求生成的LDG指令预取接下来的128Byte数据到L2 Cache中，同时，设置一组对照实验，使用不带Prefetch的普通LDG指令，对比两个Kernel的性能，其示例代码如下：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br></pre></td><td class="code"><pre><span class="line">__device__ __always_inline float4 ldg_f32v4_prefetch_256B(const float4 *ptr) &#123;</span><br><span class="line">  float4 ret;</span><br><span class="line">  asm volatile (&quot;ld.global.L2::256B.v4.f32 &#123;%0,%1,%2,%3&#125;, [%4];&quot;  : &quot;=f&quot;(ret.x), &quot;=f&quot;(ret.y), &quot;=f&quot;(ret.z), &quot;=f&quot;(ret.w) : &quot;l&quot;(ptr));</span><br><span class="line">  return ret;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line">template&lt;int CG_SIZE, int LOOP_COUNT&gt;</span><br><span class="line">__global__ void prefetch_kernel(const float* in, float* out) &#123;</span><br><span class="line">  int thread_offset = blockIdx.x * blockDim.x + threadIdx.x;</span><br><span class="line"></span><br><span class="line">  int group_id = thread_offset / CG_SIZE;</span><br><span class="line">  int thread_id = thread_offset % CG_SIZE;</span><br><span class="line"></span><br><span class="line">  constexpr int elements_per_group = 4 * CG_SIZE * LOOP_COUNT;  // unit: float</span><br><span class="line">  const float4* ptr = reinterpret_cast&lt;const float4*&gt;(in + elements_per_group * group_id) + thread_id;</span><br><span class="line">  float sum = 0.0;</span><br><span class="line">  for (int i = 0; i &lt; LOOP_COUNT; i++) &#123;</span><br><span class="line">#ifdef PREFETCH_256</span><br><span class="line">    float4 vals = ldg_f32v4_prefetch_256B(ptr);</span><br><span class="line">#else</span><br><span class="line">    float4 vals = *ptr;</span><br><span class="line">#endif</span><br><span class="line">    // tanh</span><br><span class="line">    sum += tanh(vals.x);</span><br><span class="line">    sum += tanh(vals.y);</span><br><span class="line">    sum += tanh(vals.z);</span><br><span class="line">    sum += tanh(vals.w);</span><br><span class="line">    ptr += CG_SIZE;</span><br><span class="line">  &#125;</span><br><span class="line"></span><br><span class="line">  sum = blockReduceSum(sum);</span><br><span class="line">  if(threadIdx.x == 0) &#123;</span><br><span class="line">    out[blockIdx.x] = sum;</span><br><span class="line">  &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
 <p>我们指定这个Kernel处理256M个float元素，实验结果显示，不使用预取时，该Kernel运行时间为355.90us，而使用预取时，该Kernel运行时间为313.95us，如下图所示：</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/f9e466d4e0.jpg" alt="图片"><br>图3:不使用预取的Kernel<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/8edd4f5015_v2-c310fe02895b204bee40ef33259aa532_1440w.jpg" alt="图片"><br>图4:使用预取的Kernel观察ncu的Memory Chart，可以发现使用预取时，L2 Cache的命中率有显著的提高：</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/7235de8da6_v2-7b17569b0bc83a83ab426c1f3dd9e901_1440w.jpg" alt="图片"><br>图5:不使用预取时的L2 Cache命中率<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/dd491db2ae_v2-a8b8836f5e753a88ca191a729459cd77_1440w.jpg" alt="图片"><br>图6:使用预取时的L2 Cache命中率Memory Table也显示，做了预取的Kernel对L2 Cache具有更多的requests   sectors：</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/9097d5ecea_v2-e2db62cd0ff411816e55a1b10b844bd6_1440w.jpg" alt="图片"><br>图7:不使用预取时的L2 Cache Requests   Sectors<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/ba354489c2_v2-e09de4e2145eafb3775ebf77970c0ea2_1440w.jpg" alt="图片"><br>图8:使用预取时的L2 Cache Requests   Sectors在Warp State统计数据中可以观察到，使用预取时，Stall Long Scoreboard从20个周期降低至17个周期，这是因为使用预取时，在L2 Cache上，针对于某些数据的requests被提前发出了，因此降低了等待这部分数据所带来的固定延迟开销，从而提升了Kernel的性能。</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/7f002092ff_v2-306443f1a15d21ffeacd3cd1eb097f1a_1440w.jpg" alt="图片"><br>图9:Warp State统计数据总结正如PTX文档中所描述的那样，level::prefetch_size只是一个performance hint，我们不能假设使用这个qualifier后，Kernel具有预期的预取行为。</p>
-<p>本文通过实验的方式，对近几代Nvidia GPU的预取行为进行了分析，事实上，level::prefetch_size这个qualifier还可以用于异步拷贝指令cp.async，这里先留个坑，如果后续有时间和精力的话，笔者会进一步通过实验验证异步拷贝指令的预取行为。</p>
-<p>发布于 2025-01-07 21:08・浙江<br>图形处理器（GPU）</p>
-<p>​赞同 371​​34 条评论​888 ​13 ​分享</p>
-<p>​申请转载​​</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/be2bf14127.jpg" alt="图片"></p>
+<blockquote>
+<p>图3:不使用预取的Kernel</p>
+</blockquote>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/449fd2b56a.jpg" alt="图片"></p>
+<blockquote>
+<p>图4:使用预取的Kernel</p>
+</blockquote>
+<p>观察ncu的Memory Chart，可以发现使用预取时，L2 Cache的命中率有显著的提高：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/52b5fbf9df.jpg" alt="图片"></p>
+<blockquote>
+<p>图5:不使用预取时的L2 Cache命中率</p>
+</blockquote>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/d60ff1c2b6.jpg" alt="图片"></p>
+<blockquote>
+<p>图6:使用预取时的L2 Cache命中率</p>
+</blockquote>
+<p>Memory Table也显示，做了预取的Kernel对L2 Cache具有更多的requests &amp; sectors：</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/aff7a75eea.jpg" alt="图片"></p>
+<blockquote>
+<p>图7:不使用预取时的L2 Cache Requests &amp; Sectors</p>
+</blockquote>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/59e3882e6a.jpg" alt="图片"></p>
+<blockquote>
+<p>图8:使用预取时的L2 Cache Requests &amp; Sectors</p>
+</blockquote>
+<p>在Warp State统计数据中可以观察到，使用预取时，Stall Long Scoreboard从20个周期降低至17个周期，这是因为使用预取时，在L2 Cache上，针对于某些数据的requests被提前发出了，因此降低了等待这部分数据所带来的固定延迟开销，从而提升了Kernel的性能。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/Cache%20%E4%B8%8E%E5%86%85%E5%AD%98%E5%B1%82%E6%AC%A1/2025-01-07-nvidia-gpu-prefetch-behavior/asset/6a58cc813d.jpg" alt="图片"></p>
+<blockquote>
+<p>图9:Warp State统计数据</p>
+</blockquote>
+<h2 id="总结"><a href="#总结" class="headerlink" title="总结"></a>总结</h2><p>正如PTX文档中所描述的那样，<code>level::prefetch_size</code>只是一个performance hint，我们不能假设使用这个qualifier后，Kernel具有预期的预取行为。</p>
+<p>本文通过实验的方式，对近几代Nvidia GPU的预取行为进行了分析，事实上，<code>level::prefetch_size</code>这个qualifier还可以用于异步拷贝指令<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cuda/parallel-thread-execution/%23data-movement-and-conversion-instructions-cp-async">cp.async</a>，这里先留个坑，如果后续有时间和精力的话，笔者会进一步通过实验验证异步拷贝指令的预取行为。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/16266665042">https://zhuanlan.zhihu.com/p/16266665042</a></li>
 </ul>
@@ -353,7 +659,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

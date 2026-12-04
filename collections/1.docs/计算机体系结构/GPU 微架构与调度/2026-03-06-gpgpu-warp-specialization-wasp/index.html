@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,22 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Warp-特化">Warp 特化</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#Wasp-技术">Wasp 技术</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#传统warp-特化的缺陷">传统warp 特化的缺陷</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#wasp-带来的优化">wasp 带来的优化</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -267,74 +283,91 @@
   <div class="article__content" id="article-content">
     <blockquote>
 <p><strong>【标注】</strong></p>
-<ul>
-<li><strong>tags</strong>: Warp Specialization、WASP、RFQ、PBDMA、TMA、生产者-消费者、HPCA 2024</li>
-<li><strong>主题路径</strong>: 计算机体系结构&#x2F;GPU 微架构与调度</li>
-<li><strong>一句话摘要</strong>: 解析 NVIDIA HPCA 2024 的 WASP：硬件感知的自动 warp 特化——stage ID 感知调度、寄存器动态分配、RFQ 队列直连消除 SMEM 中转、增强 TMA 支持 gather 与细粒度访存。</li>
-<li><strong>联系</strong>: 与《FA4 深挖》（warp 特化的软件极致版）互为软硬两视角；RFQ 绕过 SMEM 与 CP 模块篇同属「GPU 前端&#x2F;数据通路」专题；观点上与 GPU or NPU 的「SIMT 打补丁」叙事一致</li>
-</ul>
 </blockquote>
-<p>GPGPU中warp特化与wasp技术解析<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/bbea54e4a5.jpg" alt="图片"><br>DylanL<br>​<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/42d3a5c511.jpg" alt="图片"><br>中国科学技术大学 物理学硕士</p>
-<p>​关注他<br>79 人赞同了该文章</p>
-<p>​目录</p>
-<p>先讲下个人理解的暴论：不论是 warp 特化还是 wasp 技术，都是 NVIDIA 对自己 SIMT 编程模型打的补丁，齐头并进的模式在 AI 大数据时代横扫的同时，又不得不承认离散多任务并发操作的必要性。<br>在当下大模型红红火火，flash attention实现速度成为AI芯片核心竞争力的时代，FA这种复杂算子需要多个warp一起协同工作，如何高效协调这些warp就变得很重要了。wasp 技术，源头是于 2011 年提出的 warp specialization（即 warp 特化）上发展而来，论文是：Cudadma: Optimizing gpu memory bandwidth via warp specialization。整篇论文比较早期了，主要就是提出专门用作DMA操作的warp。</p>
-<p>本文则是解析在 HPCA2024 上 NVIDIA 提出的 wasp 技术，论文是：WASP: Exploiting GPU Pipeline Parallelism with Hardware-Accelerated Automatic Warp Specialization</p>
-<p>Warp 特化<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/0d166d76e9_v2-3ff060a6db8cc1491a328d5e3e2d4708_1440w.jpg" alt="图片"><br>Warp特化示例        如图所示，左侧是基础的 CUDA 程序流，按照典型的 SIMT 思想编程，N 个 Warp 齐头并进，第一步先把 global Memory 中的数据 load 到 core 内的 SMEM 中，然后第二步再从 SMEM 中 load 数据进行计算。在这个过程中，第一步时计算资源是空闲的，而第二步时候 memory transfer 变成空闲的了。这就造成了一个明显问题：总有一块资源被闲置。</p>
-<pre><code>    右侧则是一个 warp 特化后的程序，将 N 个 warp，拆分成 stage0 和 stage1，前者专门负责数据搬运，后者专门负责计算，特事特办，所谓特化也。这样，从在第二步开始，N 个 warp stage0 继续执行数据搬运，而 warp stage1 开始进行数据计算，形成两个 pipeline 效果。不再存在空闲的数据搬运，或者是空闲的计算资源。
-</code></pre>
-<p>在实际工程中，将 warp 真拆分成多个stage，和在程序中直接使用一个 warp 专门干其中一件事（if-else 实现）本质是相同的，只要注意warp的总数够用即可。假设 block 内一共支持并发 M 个 warp，让比如其中 1-4 干 stage0 的任务，而 5-8 干 stage1 的认为，8-N 干 stage2 的任务。<br>而且为了达到满载的效果，一般会让 stage #0 的 warp 覆盖数据带宽，让 stage #1 的 warp 覆盖计算资源能力，至于二者谁是瓶颈，则具体问题具体分析了，不同算子的访存计算比要求都是不一样的。Wasp 技术传统warp 特化的缺陷wasp 这篇论文则是在 warp 特化的基础上，提出的技术改进优化。</p>
+<blockquote>
+<p>先讲下个人理解的暴论：不论是</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=warp+%E7%89%B9%E5%8C%96&zhida_source=entity">warp 特化</a></p>
+<p>还是 wasp 技术，都是 NVIDIA 对自己</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=SIMT+%E7%BC%96%E7%A8%8B%E6%A8%A1%E5%9E%8B&zhida_source=entity">SIMT 编程模型</a></p>
+<p>打的补丁，齐头并进的模式在 AI 大数据时代横扫的同时，又不得不承认离散多任务并发操作的必要性。在当下大模型红红火火，</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=flash+attention&zhida_source=entity">flash attention</a></p>
+<p>实现速度成为AI芯片核心竞争力的时代，FA这种复杂算子需要多个warp一起协同工作，如何高效协调这些warp就变得很重要了。</p>
+</blockquote>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=2&q=wasp&zhida_source=entity">wasp</a> 技术，源头是于 2011 年提出的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=warp+specialization&zhida_source=entity">warp specialization</a>（即 warp 特化）上发展而来，论文是：Cudadma: Optimizing gpu memory bandwidth via warp specialization。整篇论文比较早期了，主要就是提出专门用作<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=DMA&zhida_source=entity">DMA</a>操作的warp。</p>
+<p>本文则是解析在 HPCA2024 上 NVIDIA 提出的 wasp 技术，论文是：<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=WASP&zhida_source=entity">WASP</a>: Exploiting GPU Pipeline Parallelism with Hardware-Accelerated Automatic Warp Specialization</p>
+<h2 id="Warp-特化"><a href="#Warp-特化" class="headerlink" title="Warp 特化"></a>Warp 特化</h2><p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/fb8483f11f.jpg" alt="图片"></p>
+<blockquote>
+<p>Warp特化示例</p>
+</blockquote>
+<p>如图所示，左侧是基础的 CUDA 程序流，按照典型的 SIMT 思想编程，N 个 Warp 齐头并进，第一步先把 global Memory 中的数据 load 到 core 内的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=SMEM&zhida_source=entity">SMEM</a> 中，然后第二步再从 SMEM 中 load 数据进行计算。在这个过程中，第一步时计算资源是空闲的，而第二步时候 memory transfer 变成空闲的了。这就造成了一个明显问题：<strong>总有一块资源被闲置。</strong></p>
+<p>右侧则是一个 warp 特化后的程序，将 N 个 warp，拆分成 stage0 和 stage1，前者专门负责数据搬运，后者专门负责计算，**特事特办，所谓特化也。**这样，从在第二步开始，N 个 warp stage0 继续执行数据搬运，而 warp stage1 开始进行数据计算，形成两个 pipeline 效果。不再存在空闲的数据搬运，或者是空闲的计算资源。</p>
+<blockquote>
+<p>在实际工程中，将 warp 真拆分成多个stage，和在程序中直接使用一个 warp 专门干其中一件事（if-else 实现）本质是相同的，只要注意warp的总数够用即可。假设 block 内一共支持并发 M 个 warp，让比如其中 1-4 干 stage0 的任务，而 5-8 干 stage1 的认为，8-N 干 stage2 的任务。而且为了达到满载的效果，一般会让 stage #0 的 warp 覆盖数据带宽，让 stage #1 的 warp 覆盖计算资源能力，至于二者谁是瓶颈，则具体问题具体分析了，不同算子的访存计算比要求都是不一样的。</p>
+</blockquote>
+<h2 id="Wasp-技术"><a href="#Wasp-技术" class="headerlink" title="Wasp 技术"></a><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=Wasp&zhida_source=entity">Wasp</a> 技术</h2><h3 id="传统warp-特化的缺陷"><a href="#传统warp-特化的缺陷" class="headerlink" title="传统warp 特化的缺陷"></a>传统warp 特化的缺陷</h3><p>wasp 这篇论文则是在 warp 特化的基础上，提出的技术改进优化。</p>
 <p>首先提出了传统 warp 特化的三个缺陷：</p>
+<ol>
+<li>对软件表达的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=2&q=pipeline&zhida_source=entity">pipeline</a> 并行性，硬件没能感知到；</li>
+<li>粗粒度的 tile transfer 被支持较多，但是细粒度的 Memory 访存缺乏，而这在很多 case 中能提高带宽利用率。</li>
+</ol>
+<p><em>论文给了一个在安培架构 GPU 上跑 PointNet ++的例子，如下所示，在左侧明显看到 Tensor core 的利用率和 L2Cache 的带宽利用率呈现一种互斥的状态（一个高时则一个低），这就是齐头并进 warp 带来的闲置态问题。而 Wasp 技术下则二者不会互斥，被充分利用。不仅是均值有差异，在 wasp 下能看到峰值利用效率也更好。</em></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/f9ade59657.jpg" alt="图片"></p>
+<blockquote>
+<p>在安培GPU上运行PointNet++</p>
+</blockquote>
+<ol start="3">
+<li>程序员手动对 CUDA 源码进行优化，会过于复杂，因为会涉及到：拆分不同的 pipeline，管理数据搬运和不同stage 之间的同步。</li>
+</ol>
+<h3 id="wasp-带来的优化"><a href="#wasp-带来的优化" class="headerlink" title="wasp 带来的优化"></a>wasp 带来的优化</h3><blockquote>
+<p>针对缺陷 1 和 2，论文提出 5 个方案。至于针对缺陷 3 的优化，受限于本人水平，对编译器知识的匮乏，不做解析。</p>
+</blockquote>
+<p><strong>1，显式命名 Warp 的 pipeline ID，让硬件感知</strong></p>
+<p>为 Block 内的每个 Warp 分配一个流水线阶段 ID（pipeline stage id）。<br>在硬件上需要存储每个 warp 的流水线 stage ID，然后在 stage_warp 进行 dispatch 的时候，可以获取它的 stage id。</p>
+<p><strong>2，warp 到 Processing Block（很多地方也称为 sub partition）的映射和寄存器动态分配</strong></p>
 <ul>
-<li>对软件表达的 pipeline 并行性，硬件没能感知到；</li>
-<li>粗粒度的 tile transfer 被支持较多，但是细粒度的 Memory 访存缺乏，而这在很多 case 中能提高带宽利用率。论文给了一个在安培架构 GPU 上跑 PointNet ++的例子，如下所示，在左侧明显看到 Tensor core 的利用率和 L2Cache 的带宽利用率呈现一种互斥的状态（一个高时则一个低），这就是齐头并进 warp 带来的闲置态问题。而 Wasp 技术下则二者不会互斥，被充分利用。不仅是均值有差异，在 wasp 下能看到峰值利用效率也更好。</li>
+<li>首先从全局 GPU 调度器接收 Block，利用其中的 stage 信息尽量<strong>避免将相同流水线阶段的 Warp 映射到同一个 Process Block</strong>（简称 PB），而是尽量均衡。图中的 S0 和 S1 分别假定为 Memory Access 和 compute，每个 stage 都有 4 个 warp，不再是采取 round-robin 调度，而是将同 stage 的散开到不同 PB。</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/0c71071d86_v2-4e6d26f348cbfc200411ceab9a88520c_1440w.jpg" alt="图片"><br>在安培GPU上运行PointNet++3. 程序员手动对 CUDA 源码进行优化，会过于复杂，因为会涉及到：拆分不同的 pipeline，管理数据搬运和不同stage 之间的同步。</p>
-<p>wasp 带来的优化针对缺陷 1 和 2，论文提出 5 个方案。至于针对缺陷 3 的优化，受限于本人水平，对编译器知识的匮乏，不做解析。1，显式命名 Warp 的 pipeline ID，让硬件感知</p>
-<pre><code>    为 Block 内的每个 Warp 分配一个流水线阶段 ID（pipeline stage id）。
-</code></pre>
-<p>在硬件上需要存储每个 warp 的流水线 stage ID，然后在 stage_warp 进行 dispatch 的时候，可以获取它的 stage id。</p>
-<p>2，warp 到 Processing Block（很多地方也称为 sub partition）的映射和寄存器动态分配</p>
+<p>道理也非常简单，既然要在每个 PB 都能形成 pipeline 的效果，那自然不能让一个 PB 只拥有一种 stage warp，这样无法形成流水。</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/4b14b4eb08.jpg" alt="图片"></p>
+<blockquote>
+<p>同stage的warp散开到不同PB</p>
+</blockquote>
 <ul>
-<li>首先从全局 GPU 调度器接收 Block，利用其中的 stage 信息尽量避免将相同流水线阶段的 Warp 映射到同一个 Process Block（简称 PB），而是尽量均衡。图中的 S0 和 S1 分别假定为 Memory Access 和 compute，每个 stage 都有 4 个 warp，不再是采取 round-robin 调度，而是将同 stage 的散开到不同 PB。道理也非常简单，既然要在每个 PB 都能形成 pipeline 的效果，那自然不能让一个 PB 只拥有一种 stage warp，这样无法形成流水。</li>
+<li>既然已经发生了 warp 的特化，代表不同 warp 会执行不同程序，而不再是规整的齐头并进，<strong>所以不应该都使用相同数量的寄存器，而是可以配置调整</strong>。不均衡切分硬件拥有的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=GPR&zhida_source=entity">GPR</a> 资源，有的 warp 可能不需要多少寄存器，而有的可能需要很多，理应向后者倾斜。。</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/9798862309_v2-52d18cbf444a05b15bd6ca9a93203e6b_1440w.jpg" alt="图片"><br>同stage的warp散开到不同PB</p>
+<p><strong>3，RFQs （Register File Queues）</strong></p>
+<p>在 Global Memory 和 SMEM 之间的粗粒度数据搬运，对于那些带宽敏感型、data 只用一次的 application，是低效的，且会让 SMEM 端口负载过重。论文给出可 RFQ 的解决方法。还是很复杂的过程：</p>
+<ol>
+<li><em>确定 Producer-Consumer 关系：首先编译器指定一个 RFQs 的生产者和消费者，实现 stage_warp 之间的定向通信。主要通过新增指令（如 LDG Q1, [RX]—— 将全局内存数据加载到指定队列，MOV RY, Q0—— 从队列读取数据）直接操作 RFQ。</em></li>
+<li><em>编译器将确定的通道数及每个通道的 “源阶段 ID、目标阶段 ID” 写入 block 规格信息。通道数根据 pipeline 的流水级数来确定。每个通道的条目数可以通过编译器指定，即寄存器数量。</em></li>
+<li><em>RFQs 通过编译器分配好通道数量以及表项数目后，硬件设计计分板维护每个 RFQ，{RFQ的名字，IsEmpty，IsFull}，而RFQ的命名则通是“线程块 - 源阶段 - 目标阶段” ，确保stage间数据定向传输；例如，线程块 0（TB0）中连接原 Warp0 的stage0 与stage 1（S0→S1）的队列命名就是 TB0_W0_QS0S1，会被分配一段固定的寄存器地址（如寄存器 48-51，见图中Min和Max）； 每个 RFQ 采用循环 buffer 设计，包含 “头指针（Head，读取位置）”“尾指针（Tail，写入位置）”“起始索引（Start）”“结束索引（End）” 四个核心状态，由硬件表格（Queue Mapping Table）维护，确保数据按 “先进先出（FIFO）” 顺序传递，避免溢出或空读。</em></li>
+</ol>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/0bc300af52.jpg" alt="图片"></p>
+<blockquote>
+<p>RFQ实现数据同步</p>
+</blockquote>
+<p>论文中提到的 RFQs 的好处：</p>
 <ul>
-<li><p>既然已经发生了 warp 的特化，代表不同 warp 会执行不同程序，而不再是规整的齐头并进，所以不应该都使用相同数量的寄存器，而是可以配置调整。不均衡切分硬件拥有的 GPR 资源，有的 warp 可能不需要多少寄存器，而有的可能需要很多，理应向后者倾斜。。3，RFQs （Register File Queues）</p>
-<pre><code>  在 Global Memory 和 SMEM 之间的粗粒度数据搬运，对于那些带宽敏感型、data 只用一次的 application，是低效的，且会让 SMEM 端口负载过重。论文给出可 RFQ 的解决方法。还是很复杂的过程：
-</code></pre>
-</li>
-<li><p>确定 Producer-Consumer 关系：首先编译器指定一个 RFQs 的生产者和消费者，实现 stage_warp 之间的定向通信。主要通过新增指令（如 LDG Q1, [RX]—— 将全局内存数据加载到指定队列，MOV RY, Q0—— 从队列读取数据）直接操作 RFQ。</p>
-</li>
-<li><p>编译器将确定的通道数及每个通道的 “源阶段 ID、目标阶段 ID” 写入 block 规格信息。通道数根据 pipeline 的流水级数来确定。每个通道的条目数可以通过编译器指定，即寄存器数量。</p>
-</li>
-<li><p>RFQs 通过编译器分配好通道数量以及表项数目后，硬件设计计分板维护每个 RFQ，{RFQ的名字，IsEmpty，IsFull}，而RFQ的命名则通是“线程块 - 源阶段 - 目标阶段” ，确保stage间数据定向传输；例如，线程块 0（TB0）中连接原 Warp0 的stage0 与stage 1（S0→S1）的队列命名就是 TB0_W0_QS0S1，会被分配一段固定的寄存器地址（如寄存器 48-51，见图中Min和Max）；  每个 RFQ 采用循环 buffer 设计，包含 “头指针（Head，读取位置）”“尾指针（Tail，写入位置）”“起始索引（Start）”“结束索引（End）” 四个核心状态，由硬件表格（Queue Mapping Table）维护，确保数据按 “先进先出（FIFO）” 顺序传递，避免溢出或空读。<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/d5d28f6b9a.jpg" alt="图片"><br>RFQ实现数据同步论文中提到的 RFQs 的好处：</p>
-</li>
-<li><p>数据同步访存指令数量减少：从原 3 条指令（LDG+STS+LDS）简化为 2 条（LDG Q+MOV R, Q）</p>
-</li>
-<li><p>数据同步访存延时降低：数据从全局内存加载后直接进入 RFQ，消费者读取时直接从 RFQ 到寄存器，避免 SMEM 的中间延迟（SMEM 访问延迟约为寄存器的 3-5 倍）4，Warp 调度器算法<br>  调度器先通过 “RFQ 状态” 筛选出 “需优先处理的 Warp”（如所需要的数据已经就绪的消费者），再通过 “stage ID” 对剩余 Warp 排序（stage id 越小越优先），stageid 小的一般是 task 的早期阶段，往往都是 load 数据，它们的操作延迟较长，先执行。</p>
-</li>
+<li>数据同步访存指令数量减少：从原 3 条指令（LDG+<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=STS&zhida_source=entity">STS</a>+LDS）简化为 2 条（LDG Q+MOV R, Q）</li>
+<li>数据同步访存延时降低：数据从全局内存加载后直接进入 RFQ，消费者读取时直接从 RFQ 到寄存器，避免 SMEM 的中间延迟（SMEM 访问延迟约为寄存器的 3-5 倍）</li>
 </ul>
-<p>5，WASP_TMA 增强</p>
-<pre><code>    增强传统 TMA（Tensor Memory Accelerator）：支持细粒度内存访问（如全局内存到 RFQ 的流传输、gather 操作），减少指令开销，提升数据移动效率。
-    传统 GPU 的 TMA（如 NVIDIA Hopper 架构的 Tensor Memory Accelerator [23]）是专门用于 “全局内存与 SMEM 间粗粒度数据块传输” 的硬件卸载单元，虽能提升矩阵乘法（GEMM）等场景的效率，但在细粒度访问场景下存在显著不足： 
-</code></pre>
+<p><strong>4，Warp 调度器算法</strong><br> 调度器先通过 “RFQ 状态” 筛选出 “需优先处理的 Warp”（如所需要的数据已经就绪的消费者），再通过 “stage ID” 对剩余 Warp 排序（stage id 越小越优先），stageid 小的一般是 task 的早期阶段，往往都是 load 数据，它们的操作延迟较长，先执行。</p>
+<p><strong>5，WASP_TMA 增强</strong></p>
+<p>增强传统 TMA（Tensor Memory Accelerator）：支持细粒度内存访问（如全局内存到 RFQ 的流传输、gather 操作），减少指令开销，提升数据移动效率。<br> 传统 GPU 的 TMA（如 NVIDIA Hopper 架构的 Tensor Memory Accelerator [23]）是专门用于 “全局内存与 SMEM 间粗粒度数据块传输” 的硬件卸载单元，虽能提升矩阵乘法（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=GEMM&zhida_source=entity">GEMM</a>）等场景的效率，但在细粒度访问场景下存在显著不足：</p>
 <ul>
-<li><p>仅支持粗粒度 tile 传输：传统 TMA 仅能处理 “连续大块数据”（如固定尺寸的矩阵块），无法适配细粒度流数据（如单元素连续传输）或 gather 数据（按索引数组读取）；</p>
-</li>
-<li><p>地址生成依赖 Warp：传统 TMA 虽能卸载数据传输，但部分地址计算（如复杂索引生成）仍需 Warp 执行指令完成，占用指令发射槽与寄存器资源；</p>
-</li>
-<li><p>仅支持 SMEM 目标：传统 TMA 的传输目标仅限 SMEM，无法直接与 WASP 的寄存器文件队列（RFQ）交互，细粒度数据需经 SMEM 中转，增加延迟与带宽开销。 WASP-TMA 在传统 TMA 基础上进行关键增强，使其能覆盖细粒度访问场景：</p>
-</li>
-<li><p>支持 RFQ 直接作为目标：突破传统 TMA 仅能写入 SMEM 的限制，WASP-TMA 可将数据直接传输到指定 RFQ（而非 SMEM），消除细粒度数据的 SMEM 中转开销，实现 “Global Memory→RFQ” 的端到端硬件传输。这种设计的好处在那些只使用一次的数据任务中&#x2F;在数据量很小的任务中都很高效，此时先把数据放到 SMEM 是无意义的，量又小，又不需要复用。</p>
-</li>
-<li><p>新增 gather 访问加速逻辑：针对离散的 gather 访问（如 C[i] &#x3D; B[A[i]]），WASP-TMA 设计 “两阶段硬件处理流水线”，融合 “索引读取” 与 “数据获取” 操作，避免 Warp 手动处理索引与数据的分散 - 聚合，大幅减少动态指令数。怎么做的呢，就是从 Global memory 中获取到 A[i]数据后直接在 TMA 完成新的地址计算，再次访问 Global memory，获得 B[A[i]]，将数据送往 SMEM 或者 RFQ，避免中间过程又经历一次 core 内计算。<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/534f5c276d_v2-d9a6081697685c9d7669208dbdca2a2f_1440w.jpg" alt="图片"><br>增强版TMA设计</p>
-</li>
+<li><em><strong>仅支持粗粒度 tile 传输</strong>：传统 TMA 仅能处理 “连续大块数据”（如固定尺寸的矩阵块），无法适配细粒度流数据（如单元素连续传输）或 gather 数据（按索引数组读取）；</em></li>
+<li><em><strong>地址生成依赖 Warp</strong>：传统 TMA 虽能卸载数据传输，但部分地址计算（如复杂索引生成）仍需 Warp 执行指令完成，占用指令发射槽与寄存器资源；</em></li>
+<li><em><strong>仅支持 SMEM 目标</strong>：传统 TMA 的传输目标仅限 SMEM，无法直接与 WASP 的寄存器文件队列（RFQ）交互，细粒度数据需经 SMEM 中转，增加延迟与带宽开销。</em></li>
 </ul>
-<p>编辑于 2026-03-06 21:05・上海<br>数字IC后端前景好吗？如何入门？<br>免费教程看结尾！数字IC后端入门到精通，建议考虑下我们的培训课程：课程主要培养具备独立工程能力的数字IC后端工程师…免费教程看结尾！数字IC后端入门到精通，建议考虑下我们的培训课程：课程主要培养具备独立工程能力的数字IC后端工程师…</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/bd3d0df9d4_v2-62af72255eb78bb2c583a8cca7f2a70c.webp" alt="图片"><br>叩持电子（IC修真院）</p>
-<p>100+感兴趣</p>
-<p>​赞同 79​​添加评论​178 ​1 ​分享</p>
-<p>​申请转载​​</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271032114&content_type=Article&match_order=1&q=WASP-TMA&zhida_source=entity">WASP-TMA</a> 在传统 TMA 基础上进行关键增强，使其能覆盖细粒度访问场景：</p>
+<ul>
+<li><em><strong>支持 RFQ 直接作为目标</strong>：突破传统 TMA 仅能写入 SMEM 的限制，WASP-TMA 可将数据直接传输到指定 RFQ（而非 SMEM），消除细粒度数据的 SMEM 中转开销，实现 “Global Memory→RFQ” 的端到端硬件传输。这种设计的好处在那些只使用一次的数据任务中&#x2F;在数据量很小的任务中都很高效，此时先把数据放到 SMEM 是无意义的，量又小，又不需要复用。</em></li>
+<li><em><strong>新增 gather 访问加速逻辑</strong>：针对离散的 gather 访问（如 <code>C[i] = B[A[i]]</code>），WASP-TMA 设计 “两阶段硬件处理流水线”，融合 “索引读取” 与 “数据获取” 操作，避免 Warp 手动处理索引与数据的分散 - 聚合，大幅减少动态指令数。怎么做的呢，就是从 Global memory 中获取到 A[i]数据后直接在 TMA 完成新的地址计算，再次访问 Global memory，获得 B[A[i]]，将数据送往 SMEM 或者 RFQ，避免中间过程又经历一次 core 内计算。</em></li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E8%AE%A1%E7%AE%97%E6%9C%BA%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84/GPU%20%E5%BE%AE%E6%9E%B6%E6%9E%84%E4%B8%8E%E8%B0%83%E5%BA%A6/2026-03-06-gpgpu-warp-specialization-wasp/asset/b5ef3bbc9e.jpg" alt="图片"></p>
+<blockquote>
+<p>增强版TMA设计</p>
+</blockquote>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2012986253990187372">https://zhuanlan.zhihu.com/p/2012986253990187372</a></li>
 </ul>
@@ -381,7 +414,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

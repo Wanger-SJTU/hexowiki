@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,46 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#DSpark-Attention-From-Flexible-Masks-to-a-3-23×-Speedup">DSpark Attention: From Flexible Masks to a 3.23× Speedup</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#TL-DR">TL;DR</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Start-with-the-visible-region">Start with the visible region</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#One-workload-five-execution-paths">One workload, five execution paths</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#1-Torch-Flex-to-FA4-choose-the-backend-then-inspect-the-split">1. Torch Flex to FA4: choose the backend, then inspect the split</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#2-Specialize-the-FA4-mask-without-changing-the-attention-core">2. Specialize the FA4 mask without changing the attention core</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#3-cuDNN-turn-the-mask-into-a-consumer-ready-plan">3. cuDNN: turn the mask into a consumer-ready plan</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#4-Joint-GQA-backward-finish-the-reduction-before-writing-it-out">4. Joint GQA backward: finish the reduction before writing it out</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#Benchmark-setup">Benchmark setup</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#References">References</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,101 +308,213 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: ASpec、DSpark Attention、kernel 选型、灵活掩码、投机解码 ｜ 主题：LLM 推理与架构&#x2F;注意力机制与架构之争 ｜ 摘要：ASpec 开源框架的 kernel 选型走读——DSpark Attention 用灵活掩码表达投机解码的注意力模式，拿到 3.23× 加速。 ｜ 联系：与投机解码 DSpark 谱系篇（同框架不同层）、ASpec（前批预告兑现）、各家 attn 横评（掩码机制谱系）、MAC-Attention（掩码少读同思想）互文。</p>
 </blockquote>
-<p>谈一谈 ASpec 开源框架的 kernel 选型 - DSpark Attention: From Flexible Masks to a 3.23× Speedup<br>Nobody</p>
-<p>Love the life you live.</p>
-<p>​关注他<br>收录于 · AI Infra Notes</p>
-<p>14 人赞同了该文章</p>
-<p>TLDR</p>
+<p><strong>TLDR</strong></p>
+<blockquote>
 <ol>
-<li>DSpark THD 的 attn mask 是个典型的不规则 mask，具备典型的稀疏性.</li>
-<li>看到 dspark 的稀疏性，大家很容易想到 FA4 的 block sparse 机制，FA4 block sparse 会把 tile 拆为三类，full tile 执行完整 TMA 加载和 tile 计算，而 empty tile 会跳过 TMA 加载等，因此能较好的利用稀疏性，然而剩下的 partial tiles 仍然需要通过自定义 mask mod 来支持灵活的mask 需求。</li>
-<li>实际测下来利用 FA4 block sparse 特性能直接从 torch flex 的 58ms 降低到 48ms</li>
-<li>FA4 mask mod 的内部实现是通过 cutedsl 的 jit 功能，直接将一个用户提供的自定义 mask python function jit 到 cuda core 的一段逻辑中，PS：cutedsl 的这个能力也是 cpp 党不具备的，我们还是要承认 dsl 的额外优势的。虽然 cutedsl 群里客观吐槽 cutedsl 要多踩坑，但是笔者觉得踩的坑够多了，未来就越来越成熟了，无论怎么看，cutedsl 还是更加 agentic 友好点，这在 vibe coding 横行的今天算是个不错的优势】</li>
-<li>笔者在开发的过程中意外的发现 cudnn-fe 提供了个新的 flex attention，通过对比 ncu 指标发现 dspark THD attn block mask 编译出来多了很多整型计算指令以及 reg spilling，仔细分析 cudnn-flex 的前置 plan 预计算将 main kernel 的 mask 决策变为一个简单的 bit 访问，于是我特意消融了下，让 AI 简单也做下FA4 的二次开发，通过区间预处理减少 mask 的 cuda core 计算代价，就可以将 FA4 based block sparse 从 48ms降低到 30ms</li>
-<li>在 GQA mode 下有个额外的改进点，简单来说原来 gqa bwd 是按照 q head 来切，不同 q 都会贡献 dk，因此这里会有跨 CTA 累加，我们通过简单地切换到 k head based grid 切分，这样直接可以在一个 CTA 内完全 group q 到同一个 dk 的累加，减少 gmem 访存。 再观察 ncu 指标基本觉得 SOL 了，就觉得差不多了。目前这个优化可以再额外减少 15% 的 kernel 耗时，暂时还是 patch 形式在 aspec，后续会直接集成到 cudnn-fe oss 里，这样就减少 aspec 内的 Patch 啦。</li>
-<li>广告：笔者主要参与 aspec 项目 <a target="_blank" rel="noopener" href="https://github.com/inclusionAI/ASpec">https://github.com/inclusionAI/ASpec</a> 的 attn kernel 选型优化，其实也很好奇是不是投机太过小众，导致似乎没有已有的项目像 sglang&#x2F;vllm 那样好好优化下 spec-decode 的训练性能，如果大家觉得有用，欢迎一起合作共建，尤其我们特别有兴趣和新的投机采样算法研究者做新投机采样算法的 infra codesign 协同优化，如果大家觉得有用，欢迎给我们一个 star ：）</li>
-<li>最后，蚂蚁集团 plan A 模型架构 codesign 岗位招实习生，欢迎投递或者发我邮箱： <a href="mailto:&#105;&#x63;&#97;&#118;&#97;&#x6e;&#x79;&#117;&#x40;&#x67;&#109;&#97;&#105;&#108;&#x2e;&#99;&#111;&#109;">icavanyu@gmail.com</a> 官网投递链接DSpark Attention: From Flexible Masks to a 3.23× SpeedupTraining a speculative draft model produces an attention pattern that looks simple on paper: a context prefix and a small draft block. On a GPU, the interesting part is how that pattern reaches the kernel.</li>
+<li>DSpark THD 的 attn mask 是个典型的不规则 mask，具备典型的稀疏性.2. 看到 dspark 的稀疏性，大家很容易想到</li>
 </ol>
-<p>While working on ASpec, we compared Torch FlexAttention, FA4 block sparse, a specialized FA4 mask callback, cuDNN Flex Attention, and an owned cuDNN-derived GQA backward. On one fixed 128K workload, complete attention forward plus backward went from 58.52 ms to 18.12 ms.</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=FA4&zhida_source=entity">FA4</a></p>
+<p> 的 block sparse 机制，FA4 block sparse 会把 tile 拆为三类，full tile 执行完整 TMA 加载和 tile 计算，而 empty tile 会跳过 TMA 加载等，因此能较好的利用稀疏性，然而剩下的 partial tiles 仍然需要通过自定义 mask mod 来支持灵活的mask 需求。3. 实际测下来利用 FA4 block sparse 特性能直接从 torch flex 的 58ms 降低到 48ms4. FA4 mask mod 的内部实现是通过</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=cutedsl&zhida_source=entity">cutedsl</a></p>
+<p> 的 jit 功能，直接将一个用户提供的自定义 mask python function jit 到 cuda core 的一段逻辑中，PS：cutedsl 的这个能力也是 cpp 党不具备的，我们还是要承认 dsl 的额外优势的。虽然 cutedsl 群里客观吐槽 cutedsl 要多踩坑，但是笔者觉得踩的坑够多了，未来就越来越成熟了，无论怎么看，cutedsl 还是更加 agentic 友好点，这在</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=vibe+coding&zhida_source=entity">vibe coding</a></p>
+<p> 横行的今天算是个不错的优势】5. 笔者在开发的过程中意外的发现</p>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=cudnn-fe&zhida_source=entity">cudnn-fe</a></p>
+<p> 提供了个新的 flex attention，通过对比 ncu 指标发现 dspark THD attn block mask 编译出来多了很多整型计算指令以及 reg spilling，仔细分析 cudnn-flex 的前置 plan 预计算将 main kernel 的 mask 决策变为一个简单的 bit 访问，于是我特意消融了下，让 AI 简单也做下FA4 的二次开发，通过区间预处理减少 mask 的 cuda core 计算代价，就可以将 FA4 based block sparse</p>
+<p>从 48ms降低到 30ms</p>
+<ol start="6">
+<li>在</li>
+</ol>
+<p><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=GQA+mode&zhida_source=entity">GQA mode</a></p>
+<p> 下有个额外的改进点，简单来说原来 gqa bwd 是按照 q head 来切，不同 q 都会贡献 dk，因此这里会有跨 CTA 累加，我们通过简单地切换到 k head based grid 切分，这样直接可以在一个 CTA 内完全 group q 到同一个 dk 的累加，减少 gmem 访存。 再观察 ncu 指标基本觉得 SOL 了，就觉得差不多了。目前这个优化可以再额外减少 15% 的 kernel 耗时，暂时还是 patch 形式在 aspec，后续会直接集成到 cudnn-fe oss 里，这样就减少 aspec 内的 Patch 啦。7. 广告：笔者主要参与 aspec 项目</p>
+<p><a target="_blank" rel="noopener" href="https://github.com/inclusionAI/ASpec">https://github.com/inclusionAI/ASpec</a></p>
+<p> 的 attn kernel 选型优化，其实也很好奇是不是投机太过小众，导致似乎没有已有的项目像 sglang&#x2F;vllm 那样好好优化下 spec-decode 的训练性能，如果大家觉得有用，欢迎一起合作共建，尤其我们特别有兴趣和新的投机采样算法研究者做新投机采样算法的 infra codesign 协同优化，如果大家觉得有用，欢迎给我们一个 star ：）8. 最后，蚂蚁集团 plan A 模型架构 codesign 岗位招实习生，欢迎投递或者发我邮箱：</p>
+<p><a href="mailto:&#x69;&#x63;&#97;&#x76;&#x61;&#x6e;&#121;&#117;&#64;&#103;&#x6d;&#97;&#105;&#x6c;&#46;&#x63;&#x6f;&#109;">icavanyu@gmail.com</a></p>
+<p>官网投递链接</p>
+</blockquote>
+<h2 id="DSpark-Attention-From-Flexible-Masks-to-a-3-23×-Speedup"><a href="#DSpark-Attention-From-Flexible-Masks-to-a-3-23×-Speedup" class="headerlink" title="DSpark Attention: From Flexible Masks to a 3.23× Speedup"></a>DSpark Attention: From Flexible Masks to a 3.23× Speedup</h2><p>Training a speculative draft model produces an attention pattern that looks simple on paper: a context prefix and a small draft block. On a GPU, the interesting part is how that pattern reaches the kernel.</p>
+<p>While working on ASpec, we compared Torch FlexAttention, FA4 block sparse, a specialized FA4 mask callback, cuDNN Flex Attention, and an owned cuDNN-derived GQA backward. On one fixed 128K workload, complete attention forward plus backward went from <strong>58.52 ms to 18.12 ms</strong>.</p>
 <p>The path between those numbers is useful. It shows three different opportunities: choosing a better execution backend, making mask semantics cheaper to consume, and bringing shared-head gradient contributions together before writing them to global memory.</p>
-<p>TL;DR</p>
-<ul>
-<li><p>The standard DSpark&#x2F;DFlash-style training mask used here combines a document-local context prefix with one complete draft block. It needs exact, flexible boundaries and also contains regions that can be skipped at tile granularity. This mask structure is shared by the two configurations; it is not unique to DSpark.</p>
-</li>
-<li><p>The same-input, interleaved results are Torch Flex 58.52 ms → FA4 48.59 ms → interval FA4 30.16 ms → cuDNN 21.15 ms → joint-GQA cuDNN 18.12 ms. Every number is complete attention F+B, including auxiliary kernels.</p>
-</li>
-<li><p>The FA4 interval adapter leaves its sparse lists and matrix work unchanged. It removes much of the generic mask’s integer, metadata, and live-state overhead. cuDNN moves more mask work into a reusable plan. Joint GQA then removes dK&#x2F;dV global accumulation buffers and associated work.</p>
-</li>
-<li><p>The final path is 3.23× faster than Torch Flex and reduces latency 14.3% relative to native cuDNN. Inputs remain BF16 with FP32 accumulation and the same anchor budget. These are attention-kernel results; plan construction and the rest of training are outside the timing boundary.Start with the visible regionAn anchor identifies a position in a context document. Each anchor expands into B draft query rows; here, B&#x3D;7. In the configuration we measured, all seven rows can attend to:</p>
-</li>
-<li><p>Context tokens in their own document, strictly before the anchor.</p>
-</li>
-<li><p>All seven tokens in their own draft block.They cannot attend to another document, a later context position, or another anchor’s draft block. Attention within the draft block is fully visible in this configuration. Causal-within-block or sliding-window variants would change the boundaries.</p>
-</li>
+<h3 id="TL-DR"><a href="#TL-DR" class="headerlink" title="TL;DR"></a>TL;DR</h3><ul>
+<li>The standard <strong>DSpark&#x2F;DFlash-style training mask used here</strong> combines a document-local context prefix with one complete draft block. It needs exact, flexible boundaries and also contains regions that can be skipped at tile granularity. This mask structure is shared by the two configurations; it is not unique to DSpark.</li>
+<li>The same-input, interleaved results are <strong>Torch Flex 58.52 ms → FA4 48.59 ms → interval FA4 30.16 ms → cuDNN 21.15 ms → joint-GQA cuDNN 18.12 ms</strong>. Every number is complete attention F+B, including auxiliary kernels.</li>
+<li>The FA4 interval adapter leaves its sparse lists and matrix work unchanged. It removes much of the generic mask’s integer, metadata, and live-state overhead. cuDNN moves more mask work into a reusable plan. Joint GQA then removes dK&#x2F;dV global accumulation buffers and associated work.</li>
+<li>The final path is <strong>3.23× faster than Torch Flex</strong> and reduces latency <strong>14.3% relative to native cuDNN</strong>. Inputs remain BF16 with FP32 accumulation and the same anchor budget. These are attention-kernel results; plan construction and the rest of training are outside the timing boundary.</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/6bf9423008.jpg" alt="图片"><br>DSpark THD mask regionsFor a query in anchor block r of document d, write the visible key positions as:</p>
-<p>\mathcal{V}(q) &#x3D; [c_d, a_r) ;\cup; [t_r, t_r+B).<br>Here c_d is the document’s context start, a_r its anchor boundary, and t_r the start of its own draft block, all in the same flattened key coordinate system. In particular, a_r &#x3D; c_d + local_anchor; a document-local anchor is not itself a physical KV offset.</p>
-<p>The figure follows ASpec’s CP&#x3D;1 packed implementation: all context keys come first, then all draft keys. For its two toy documents, the physical order is:</p>
-<p>Context: [A context (48 tokens) | B context (36 tokens)]<br>Draft Q: [A0 (7) | A1 (7) | A2 (7) | B0 (7) | B1 (7)]<br>K &#x2F; V:   [A context | B context | A0 | A1 | A2 | B0 | B1]<br>For example, B0’s local anchor is 10. Its seven queries see context keys [48, 58) and their own draft keys [105, 112). They cannot see A’s context or any other draft block. RoPE still uses positions local to each document; the physical KV offsets above are only storage and mask coordinates.</p>
-<p>In this cuDNN THD adapter, Q and KV are flattened to [T, H, D], and cumulative lengths delimit packed rows, not each original document. This one-row example has cu_seqlens_q&#x3D;[0,35] and cu_seqlens_k&#x3D;[0,119]; interval endpoints enforce document isolation inside that row. The FA4 route retains a singleton batch for its fixed sparse API and uses document&#x2F;block metadata for the same visibility. THD does not require interleaving each document’s context with its draft blocks.</p>
-<p>This is a small union of intervals, but it is not one ordinary causal triangle. Prefix boundaries differ across anchors, and packing adds document boundaries. A flexible mask is necessary.</p>
-<p>It is also partially sparse. Large context prefixes are dense. Other documents and unrelated draft blocks contain empty regions. At the kernel’s chosen tile geometry, a tile can be full, partial, or empty. An empty tile can be omitted; a partial tile still needs an exact predicate for its scores.</p>
-<p>The tiny 7×7 draft square can be misleading. Each query also sees a potentially long context prefix. Nor does setting a bitmap bit to zero make a dense Tensor Core MMA skip that individual multiplication. Tile skipping and score masking solve different problems.</p>
-<p>One workload, five execution pathsWe fixed ten 4,096-token documents plus documents of 40,960 and 49,152 tokens: 131,072 context tokens in total. Every original document keeps 512 anchors, giving 6,144 anchors and 43,008 draft query rows. With draft keys included, KV has 174,080 rows. The head configuration is Hq&#x2F;Hkv&#x3D;32&#x2F;8, with head dimension 128.</p>
-<p>All five paths receive the same frozen Q&#x2F;K&#x2F;V&#x2F;dO, anchor positions, and visibility. Activations are synthetic. Anchors come from the captured native sampler, which uses strided windows and wraparound; this is not a uniformly sampled or dataset-derived training trace.</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/6c53103a10_v2-4ac224b6db9d0178994796e49519efdf_1440w.jpg" alt="图片"><br>Five backends</p>
-<p>PathForwardBackwardComplete F+BTorch Flex &#x2F; Triton14.37 ms44.32 ms58.52 msFA4 &#x2F; generic mask23.55 ms25.91 ms48.59 msFA4 &#x2F; exact interval callback8.09 ms22.53 ms30.16 msNative cuDNN Flex &#x2F; THD4.48 ms16.01 ms21.15 mscuDNN forward + owned joint-GQA backward4.47 ms12.93 ms18.12 msForward, backward, and F+B were captured and timed independently. Their medians need not add exactly. F+B is the denominator for every headline speedup in this article.</p>
+<h3 id="Start-with-the-visible-region"><a href="#Start-with-the-visible-region" class="headerlink" title="Start with the visible region"></a>Start with the visible region</h3><p>An anchor identifies a position in a context document. Each anchor expands into <code>B</code> draft query rows; here, <code>B=7</code>. In the configuration we measured, all seven rows can attend to:</p>
 <ol>
-<li>Torch Flex to FA4: choose the backend, then inspect the splitTorch FlexAttention gives us a convenient way to express the mask and compile a fused attention kernel. Its block mask already enables empty-block skipping. It is not a baseline that blindly computes the entire dense matrix and masks it afterward.</li>
+<li>Context tokens in their own document, strictly before the anchor.</li>
+<li>All seven tokens in their own draft block.</li>
 </ol>
-<p>The tested FA4 adapter uses the CuTe DSL implementation, with separate full&#x2F;partial block lists and a generic mask_mod for partial tiles. It brings a different kernel implementation, tiling, and execution strategy.</p>
-<p>The result is an improvement from 58.52 to 48.59 ms, but the forward&#x2F;backward split matters: FA4 forward is slower here. The total improves because backward drops from 44.32 to 25.91 ms.</p>
+<p>They cannot attend to another document, a later context position, or another anchor’s draft block. Attention within the draft block is fully visible in this configuration. Causal-within-block or sliding-window variants would change the boundaries.</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/b5015acd28.jpg" alt="图片"></p>
+<blockquote>
+<p>DSpark THD mask regions</p>
+</blockquote>
+<p>For a query in anchor block <code>r</code> of document <code>d</code>, write the visible key positions as:</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">\mathcal&#123;V&#125;(q) = [c_d, a_r) \;\cup\; [t_r, t_r+B).</span><br></pre></td></tr></table></figure>
+
+<p>Here <code>c_d</code> is the document’s context start, <code>a_r</code> its anchor boundary, and <code>t_r</code> the start of its own draft block, all in the same flattened key coordinate system. In particular, <code>a_r = c_d + local_anchor</code>; a document-local anchor is not itself a physical KV offset.</p>
+<p>The figure follows ASpec’s CP&#x3D;1 packed implementation: <strong>all context keys come first, then all draft keys</strong>. For its two toy documents, the physical order is:</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">Context: [A context (48 tokens) | B context (36 tokens)]</span><br><span class="line">Draft Q: [A0 (7) | A1 (7) | A2 (7) | B0 (7) | B1 (7)]</span><br><span class="line">K / V:   [A context | B context | A0 | A1 | A2 | B0 | B1]</span><br></pre></td></tr></table></figure>
+
+<p>For example, B0’s local anchor is 10. Its seven queries see context keys <code>[48, 58)</code> and their own draft keys <code>[105, 112)</code>. They cannot see A’s context or any other draft block. RoPE still uses positions local to each document; the physical KV offsets above are only storage and mask coordinates.</p>
+<p>In this cuDNN THD adapter, Q and KV are flattened to <code>[T, H, D]</code>, and cumulative lengths <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=delimit&zhida_source=entity">delimit</a><strong>packed rows</strong>, not each original document. This one-row example has <code>cu_seqlens_q=[0,35]</code> and <code>cu_seqlens_k=[0,119]</code>; interval endpoints enforce document isolation inside that row. The FA4 route retains a singleton batch for its fixed sparse API and uses document&#x2F;block metadata for the same visibility. THD does not require interleaving each document’s context with its draft blocks.</p>
+<p>This is a small union of intervals, but it is not one ordinary causal triangle. Prefix boundaries differ across anchors, and packing adds document boundaries. A flexible mask is necessary.</p>
+<p>It is also <strong>partially sparse</strong>. Large context prefixes are dense. Other documents and unrelated draft blocks contain empty regions. At the kernel’s chosen tile geometry, a tile can be full, partial, or empty. An empty tile can be omitted; a partial tile still needs an exact predicate for its scores.</p>
+<p>The tiny <code>7×7</code> draft square can be misleading. Each query also sees a potentially long context prefix. Nor does setting a bitmap bit to zero make a dense Tensor Core MMA skip that individual multiplication. Tile skipping and score masking solve different problems.</p>
+<h3 id="One-workload-five-execution-paths"><a href="#One-workload-five-execution-paths" class="headerlink" title="One workload, five execution paths"></a>One workload, five execution paths</h3><p>We fixed ten 4,096-token documents plus documents of 40,960 and 49,152 tokens: <strong>131,072 context tokens</strong> in total. Every original document keeps <strong>512 anchors</strong>, giving 6,144 anchors and 43,008 draft query rows. With draft keys included, KV has 174,080 rows. The head configuration is <code>Hq/Hkv=32/8</code>, with head dimension 128.</p>
+<p>All five paths receive the same frozen Q&#x2F;K&#x2F;V&#x2F;dO, anchor positions, and visibility. Activations are synthetic. Anchors come from the captured native sampler, which uses strided windows and wraparound; this is not a uniformly sampled or dataset-derived training trace.</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/24a1b0dc20.jpg" alt="图片"></p>
+<blockquote>
+<p>Five backends</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Forward</th>
+<th>Backward</th>
+<th>Complete F+B</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Torch Flex &#x2F; Triton</td>
+<td>14.37 ms</td>
+<td>44.32 ms</td>
+<td>58.52 ms</td>
+</tr>
+<tr>
+<td>FA4 &#x2F; generic mask</td>
+<td>23.55 ms</td>
+<td>25.91 ms</td>
+<td>48.59 ms</td>
+</tr>
+<tr>
+<td>FA4 &#x2F; exact interval callback</td>
+<td>8.09 ms</td>
+<td>22.53 ms</td>
+<td>30.16 ms</td>
+</tr>
+<tr>
+<td>Native cuDNN Flex &#x2F; THD</td>
+<td>4.48 ms</td>
+<td>16.01 ms</td>
+<td>21.15 ms</td>
+</tr>
+<tr>
+<td>cuDNN forward + owned joint-GQA backward</td>
+<td>4.47 ms</td>
+<td>12.93 ms</td>
+<td>18.12 ms</td>
+</tr>
+</tbody></table>
+<p>Forward, backward, and F+B were captured and timed independently. Their medians need not add exactly. F+B is the denominator for every headline speedup in this article.</p>
+<h3 id="1-Torch-Flex-to-FA4-choose-the-backend-then-inspect-the-split"><a href="#1-Torch-Flex-to-FA4-choose-the-backend-then-inspect-the-split" class="headerlink" title="1. Torch Flex to FA4: choose the backend, then inspect the split"></a>1. Torch Flex to FA4: choose the backend, then inspect the split</h3><p><a href="https://link.zhihu.com/?target=https://pytorch.org/blog/flexattention/">Torch FlexAttention</a> gives us a convenient way to express the mask and compile a fused attention kernel. Its block mask already enables empty-block skipping. It is not a baseline that blindly computes the entire dense matrix and masks it afterward.</p>
+<p>The tested FA4 adapter uses the <a href="https://link.zhihu.com/?target=https://github.com/Dao-AILab/flash-attention/tree/main/flash_attn/cute">CuTe DSL implementation</a>, with separate full&#x2F;partial block lists and a generic <code>mask_mod</code> for partial tiles. It brings a different kernel implementation, tiling, and execution strategy.</p>
+<p>The result is an improvement from <strong>58.52 to 48.59 ms</strong>, but the forward&#x2F;backward split matters: <strong>FA4 forward is slower here</strong>. The total improves because backward drops from 44.32 to 25.91 ms.</p>
 <p>This backend comparison is not a one-variable ablation of a particular pipeline feature. It establishes which tested route is faster overall. To understand the expensive FA4 forward, we needed a narrower experiment.</p>
-<ol start="2">
-<li>Specialize the FA4 mask without changing the attention coreThe original adapter describes packed visibility through eight metadata inputs:</li>
-</ol>
-<p>Query-side metadataKey-side metadataPurposesamplesampleDocument isolationblockblockOwn draft-block identitykeepkeepQuery&#x2F;key validityanchorpositionContext-prefix visibilityThat is a straightforward representation. A partial-tile callback can ask whether the sample IDs match, whether both positions are valid, and whether the key is in the context prefix or the query’s own draft block.</p>
+<h3 id="2-Specialize-the-FA4-mask-without-changing-the-attention-core"><a href="#2-Specialize-the-FA4-mask-without-changing-the-attention-core" class="headerlink" title="2. Specialize the FA4 mask without changing the attention core"></a>2. Specialize the FA4 mask without changing the attention core</h3><p>The original adapter describes packed visibility through eight metadata inputs:</p>
+<table>
+<thead>
+<tr>
+<th>Query-side metadata</th>
+<th>Key-side metadata</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>sample</td>
+<td>sample</td>
+<td>Document isolation</td>
+</tr>
+<tr>
+<td>block</td>
+<td>block</td>
+<td>Own draft-block identity</td>
+</tr>
+<tr>
+<td>keep</td>
+<td>keep</td>
+<td>Query&#x2F;key validity</td>
+</tr>
+<tr>
+<td>anchor</td>
+<td>position</td>
+<td>Context-prefix visibility</td>
+</tr>
+</tbody></table>
+<p>That is a straightforward representation. A partial-tile callback can ask whether the sample IDs match, whether both positions are valid, and whether the key is in the context prefix or the query’s own draft block.</p>
 <p>But those relationships can be resolved before the attention call. For this workload, four endpoints describe the exact same region:</p>
-<p>visible &#x3D; (<br>    (key  &#x3D; context_start)   (key   anchor)<br>) | (<br>    (key  &#x3D; draft_start)   (key   draft_end)<br>)<br>We plugged this exact interval callback into FA4’s existing mask_mod interface. We did not change the FA4 attention core, sparse tile lists, or MMA arithmetic. The chart calls it “Patched FA4”; more precisely, it is a specialized adapter.</p>
-<p>This alone reduces complete F+B from 48.59 to 30.16 ms. The forward output is bitwise identical to the generic FA4 path; maximum gradient relative L2 is 9.06e-6.</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">visible = (</span><br><span class="line">    (key &gt;= context_start) &amp; (key &lt; anchor)</span><br><span class="line">) | (</span><br><span class="line">    (key &gt;= draft_start) &amp; (key &lt; draft_end)</span><br><span class="line">)</span><br></pre></td></tr></table></figure>
+
+<p>We plugged this <strong>exact interval callback into FA4’s existing <code>mask_mod</code> interface</strong>. We did not change the FA4 attention core, sparse tile lists, or MMA arithmetic. The chart calls it “Patched FA4”; more precisely, it is a specialized adapter.</p>
+<p>This alone reduces complete F+B from <strong>48.59 to 30.16 ms</strong>. The forward output is bitwise identical to the generic FA4 path; maximum gradient relative L2 is <code>9.06e-6</code>.</p>
 <p>NCU shows why the change is substantial:</p>
-<p>Forward-main metricGeneric FA4Interval FA4Native cuDNNBF16→FP32 Tensor Core operations6.532 T6.532 T6.149 TInteger thread instructions57.210 B13.974 B2.337 BLSU local load + store requests12.343 GB4.875 GB0Tensor pipe active12.22%36.72%74.22%B&#x3D;10⁹, T&#x3D;10¹²; byte units are decimal. The unchanged Tensor Core operation count is important: this control saves work around the matrix multiplications, not the matrix multiplications themselves. It closes 67.2% of the generic-FA4-to-native-cuDNN F+B gap in this paired run.</p>
+<table>
+<thead>
+<tr>
+<th>Forward-main metric</th>
+<th>Generic FA4</th>
+<th>Interval FA4</th>
+<th>Native cuDNN</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>BF16→FP32 Tensor Core operations</td>
+<td>6.532 T</td>
+<td>6.532 T</td>
+<td>6.149 T</td>
+</tr>
+<tr>
+<td>Integer thread instructions</td>
+<td>57.210 B</td>
+<td>13.974 B</td>
+<td>2.337 B</td>
+</tr>
+<tr>
+<td>LSU local load + store requests</td>
+<td>12.343 GB</td>
+<td>4.875 GB</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Tensor pipe active</td>
+<td>12.22%</td>
+<td>36.72%</td>
+<td>74.22%</td>
+</tr>
+</tbody></table>
+<p><code>B=10⁹</code>, <code>T=10¹²</code>; byte units are decimal. The unchanged Tensor Core operation count is important: this control saves work around the matrix multiplications, not the matrix multiplications themselves. It closes <strong>67.2% of the generic-FA4-to-native-cuDNN F+B gap</strong> in this paired run.</p>
 <p>Eight metadata inputs do not imply eight HBM transactions for every score. Caching and compiler scheduling matter. The cost also includes addresses, coordinates, comparisons, and how long their intermediate values remain live.</p>
-<ol start="3">
-<li>cuDNN: turn the mask into a consumer-ready plancuDNN takes the interval representation further. Its planner builds sparse traversal metadata and packed predicates for partial tiles. The bits are arranged in the order in which the target kernel consumes its score fragment, rather than as a generic row-major bitmap. The kernel can load a word and apply its bits without reconstructing sample and block relationships. The cuDNN mask-plan design describes that producer&#x2F;consumer contract.</li>
-</ol>
-<p>“Score-register order” means the order of score values held by a consumer thread. One uint32 represents 32 visibility predicates, not 32 score values. On the tested SM100 forward route, scores move from TMEM to registers, while the current mask payload is staged from GMEM through SMEM into registers.</p>
+<h3 id="3-cuDNN-turn-the-mask-into-a-consumer-ready-plan"><a href="#3-cuDNN-turn-the-mask-into-a-consumer-ready-plan" class="headerlink" title="3. cuDNN: turn the mask into a consumer-ready plan"></a>3. cuDNN: turn the mask into a consumer-ready plan</h3><p>cuDNN takes the interval representation further. Its planner builds sparse traversal metadata and packed predicates for partial tiles. The bits are arranged in the order in which the target kernel consumes its score fragment, rather than as a generic row-major bitmap. The kernel can load a word and apply its bits without reconstructing sample and block relationships. The <a href="https://link.zhihu.com/?target=https://docs.nvidia.com/cudnn/latest/fe-oss-apis/attention/flex_attention_design/">cuDNN mask-plan design</a> describes that producer&#x2F;consumer contract.</p>
+<p>“Score-register order” means the order of score values held by a consumer thread. One <code>uint32</code> represents 32 visibility predicates, not 32 score values. On the tested SM100 forward route, scores move from TMEM to registers, while the current mask payload is staged from GMEM through SMEM into registers.</p>
 <p>That difference affects register pressure as well as instruction count. The score fragment must remain live while the mask is applied. A generic callback adds logical-coordinate reconstruction, metadata addresses and values, and temporary state at the same point. FA4’s scalar mask path expands calls over the fragment’s elements. If the resulting live state exceeds the available register allocation, some values spill to thread-private local memory.</p>
 <p>The compiler explicitly reported spills in the tested FA4 paths. An interval callback reduces the pressure, but does not remove every source of local traffic. cuDNN’s compact predicate consumption fits this captured forward kernel without observed local reads or writes.</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/7541bd061b_v2-2586ede88a50cf7c6d620336693ff943_1440w.jpg" alt="图片"><br>REGISTER PRESSUE</p>
-<p>The 4.37 ms in this diagram is the NCU-profiled forward main kernel. It is not the 21.15 ms complete attention F+B from the performance chart. NCU captures and graph timing windows are separate measurements.</p>
-<p>The register bars are schematic, not measured register allocations. Local-request bytes are not HBM bytes or temporary-buffer capacity, and not every local access can be assigned to a particular spilled variable. The native forward’s zero does not imply that every cuDNN shape or backward implementation has zero spills. NCU’s memory definitions are helpful here.</p>
-<p>There is also a useful negative result behind this choice. FA4 supports packed-vector mask callbacks too; the distinction is not that one library can express exact score masks and the other cannot. The relevant issue is the cost of the tested representation and its consumer. In this run, native cuDNN finishes F+B in 21.15 ms. FA4 performs only 6.21% more Tensor Core work than cuDNN in this forward capture, far too small a difference to explain the latency gap by redundant MMA coverage alone.</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/44a3f4d1c0.jpg" alt="图片"></p>
+<blockquote>
+<p>REGISTER PRESSUE</p>
+</blockquote>
+<p>The <strong>4.37 ms</strong> in this diagram is the <strong>NCU-profiled forward main kernel</strong>. It is not the <strong>21.15 ms complete attention F+B</strong> from the performance chart. NCU captures and graph timing windows are separate measurements.</p>
+<p>The register bars are schematic, not measured register allocations. Local-request bytes are not HBM bytes or temporary-buffer capacity, and not every local access can be assigned to a particular spilled variable. The native forward’s zero does not imply that every cuDNN shape or backward implementation has zero spills. <a href="https://link.zhihu.com/?target=https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html%23memory">NCU’s memory definitions</a> are helpful here.</p>
+<p>There is also a useful negative result behind this choice. FA4 supports packed-vector mask callbacks too; the distinction is not that one library can express exact score masks and the other cannot. The relevant issue is the cost of the tested representation and its consumer. In this run, native cuDNN finishes F+B in <strong>21.15 ms</strong>. FA4 performs only <strong>6.21% more Tensor Core work</strong> than cuDNN in this forward capture, far too small a difference to explain the latency gap by redundant MMA coverage alone.</p>
 <p>Planning is not free. These timings reuse prepared plans and exclude construction. If anchors or packed boundaries change, the real training path must account for rebuilding and amortizing that work. The kernel result does not establish the same speedup for an entire training step.</p>
-<ol start="4">
-<li>Joint GQA backward: finish the reduction before writing it outThe last step keeps native cuDNN forward and changes backward ownership.</li>
-</ol>
+<h3 id="4-Joint-GQA-backward-finish-the-reduction-before-writing-it-out"><a href="#4-Joint-GQA-backward-finish-the-reduction-before-writing-it-out" class="headerlink" title="4. Joint GQA backward: finish the reduction before writing it out"></a>4. Joint GQA backward: finish the reduction before writing it out</h3><p>The last step keeps native cuDNN forward and changes backward ownership.</p>
 <p>With 32 Q heads and 8 KV heads, four Q heads share each KV head. Their dK contributions must be summed:</p>
-<p>dK_h &#x3D; \sum_{r&#x3D;0}^{3} \Delta dK_{h,r}.<br>The native route lets different Q-head work contribute to a shared FP32 global dK accumulator. It clears that buffer, accumulates into it, and later reads, scales, converts, and writes the final gradient. dV has a similar path. This is one shared accumulator per gradient, not four full copies.</p>
-<p>At Tk&#x3D;174080, Hkv&#x3D;8, and D&#x3D;128, a single unpadded FP32 dK buffer is 680 MiB. dV requires the same capacity. Clearing and reading these buffers adds work before counting the main kernel’s accumulation updates.</p>
-<p>Our owned CuTe DSL backward groups the four Q heads inside a KV-head traversal. Conceptually, virtual query row 4<em>t+r reads original Q[t,4</em>h+r,:]. A nested layout expresses that mapping without materializing a reordered Q&#x2F;dO tensor. The kernel accumulates the group contributions on chip and directly writes dK&#x2F;dV. FP32 dQ workspace remains.</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">dK_h = \sum_&#123;r=0&#125;^&#123;3&#125; \Delta dK_&#123;h,r&#125;.</span><br></pre></td></tr></table></figure>
+
+<p>The native route lets different Q-head work contribute to a shared FP32 global dK <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287009805&content_type=Article&match_order=1&q=accumulator&zhida_source=entity">accumulator</a>. It clears that buffer, accumulates into it, and later reads, scales, converts, and writes the final gradient. dV has a similar path. This is one shared accumulator per gradient, not four full copies.</p>
+<p>At <code>Tk=174080</code>, <code>Hkv=8</code>, and <code>D=128</code>, a single unpadded FP32 dK buffer is <strong>680 MiB</strong>. dV requires the same capacity. Clearing and reading these buffers adds work before counting the main kernel’s accumulation updates.</p>
+<p>Our owned CuTe DSL backward groups the four Q heads inside a KV-head traversal. Conceptually, virtual query row <code>4*t+r</code> reads original <code>Q[t,4*h+r,:]</code>. A nested layout expresses that mapping without materializing a reordered Q&#x2F;dO tensor. The kernel accumulates the group contributions on chip and directly writes dK&#x2F;dV. FP32 dQ workspace remains.</p>
 <p>The implementation is an adaptation of cuDNN Frontend code, with its source and license ancestry retained. It does not patch the installed native baseline. The measured candidate also includes the maintained shared-specific publication in the two-CTA dS relay: it preserves release&#x2F;acquire ordering while avoiding broader ordering than the shared-memory payload needs.</p>
-<p>This combined candidate reduces backward from 16.01 to 12.93 ms and complete F+B from 21.15 to 18.12 ms. Forward stays effectively unchanged. We did not separately ablate the relay change in this five-way run, so the 14.3% figure belongs to the combined candidate, not exclusively to dK scratch removal.</p>
-<p>Backward NCU observations agree with the direction: DRAM reads fall from 3.580 to 2.585 GB, writes from 2.402 to 1.649 GB, and Tensor pipe activity rises from 61.01% to 72.14%. Tile coverage also changes with grouping. The joint main still has 0.189 GB of local requests, despite being faster. A zero spill counter is not the optimization objective.</p>
-<p>Benchmark setupThe five paths were interleaved on the same dedicated SM100 GPU. Each route retained nine windows of ten CUDA Graph replays after two discarded windows. Route order rotated and reversed; clocks were unlocked. The chart’s whiskers show observed window min–max, not confidence intervals. Joint GQA was faster than native cuDNN in all nine paired F+B windows.</p>
+<p>This combined candidate reduces backward from <strong>16.01 to 12.93 ms</strong> and complete F+B from <strong>21.15 to 18.12 ms</strong>. Forward stays effectively unchanged. We did not separately ablate the relay change in this five-way run, so the 14.3% figure belongs to the combined candidate, not exclusively to dK scratch removal.</p>
+<p>Backward NCU observations agree with the direction: DRAM reads fall from <strong>3.580 to 2.585 GB</strong>, writes from <strong>2.402 to 1.649 GB</strong>, and Tensor pipe activity rises from <strong>61.01% to 72.14%</strong>. Tile coverage also changes with grouping. The joint main still has <strong>0.189 GB of local requests</strong>, despite being faster. A zero spill counter is not the optimization objective.</p>
+<h3 id="Benchmark-setup"><a href="#Benchmark-setup" class="headerlink" title="Benchmark setup"></a>Benchmark setup</h3><p>The five paths were interleaved on the same dedicated SM100 GPU. Each route retained nine windows of ten CUDA Graph replays after two discarded windows. Route order rotated and reversed; clocks were unlocked. The chart’s whiskers show observed window min–max, not confidence intervals. Joint GQA was faster than native cuDNN in all nine paired F+B windows.</p>
 <p>The environment was Python 3.12.3, PyTorch 2.13.0 &#x2F; CUDA 13, Triton 3.7.1, FA4 4.0.0b34, cuDNN Frontend 1.31.0, CUTLASS DSL 4.7.1, and driver 580.95.05. A cache flush followed by one warm replay preceded each timing window; these are repeated-execution measurements. Compilation, planning, external layout conversion, host dispatch, and the rest of the trainer were excluded.</p>
-<p>The accompanying evidence retains timing windows, numerical errors, normalized NCU counters, and source identities. Figure sources and interpretation notes make the diagrams editable and keep their measurement boundaries explicit.</p>
-<p>The useful progression was where information is resolved. First, skip the empty regions. Then make exact partial-tile masking cheap. Finally, give a KV-head traversal ownership of the gradients that must be reduced together. For this DSpark&#x2F;DFlash-style mask, those choices moved complete attention from 58.52 to 18.12 ms, while keeping the same visible scores and supervision budget.</p>
+<p><a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2102070940876252660/pictures/dspark-attention-training/benchmark-evidence.json">The accompanying evidence</a> retains timing windows, numerical errors, normalized NCU counters, and source identities. <a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2102070940876252660/pictures/dspark-attention-training/README.md">Figure sources and interpretation notes</a> make the diagrams editable and keep their measurement boundaries explicit.</p>
+<p>The useful progression was <strong>where information is resolved</strong>. First, skip the empty regions. Then make exact partial-tile masking cheap. Finally, give a KV-head traversal ownership of the gradients that must be reduced together. For this DSpark&#x2F;DFlash-style mask, those choices moved complete attention from <strong>58.52 to 18.12 ms</strong>, while keeping the same visible scores and supervision budget.</p>
 <p>Colleagues have also validated the optimization in end-to-end runs, checking training loss and speculative acceptance. The timings in this article isolate the attention-kernel contribution to that broader training path.</p>
-<p>ReferencesDSPARK KERNEL SELECTION AND OPTIMIZATIONS</p>
-<p>所属专栏 · 2026-11-06 16:38 更新<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/8a4f1e4276.jpg" alt="图片">AI Infra Notes<br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/0bf2bcb1d1.jpg" alt="图片">Nobody</p>
-<p>14 篇内容 · 488 赞同</p>
-<p>订阅<br>最热内容 ·<br>cuLA：用 CUDA 重写线性注意力，欢迎大伙一起来折腾</p>
-<p>发布于 2026-11-06 16:38・浙江<br><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/ac52cada80_v2-ae0d8f9712d898b7d2f0939939f021e3.webp_source_7e7ef6e2" alt="图片"><br>PMP培训机构排名：10家机构课程、费用与服务对比<br>收集了市面上比较常见的10家PMP培训机构的基本信息，做了一次PMP培训机构情况测评，PMP报班选择看这一篇就够了…收集了市面上比较常见的10家PMP培训机构的基本信息，做了一次PMP培训机构情况测评，PMP报班选择看这一篇就够了…</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-11-06-aspec-dspark-attention-kernel-selection/asset/e3f693a6ab_v2-309b8095c3b5bd70a250f0ecc832962a.webp" alt="图片"><br>长弓张</p>
-<p>100+热议</p>
-<p>​赞同 14​​2 条评论​14 ​喜欢​分享</p>
-<p>​申请转载​​</p>
+<h3 id="References"><a href="#References" class="headerlink" title="References"></a>References</h3><p><a href="https://link.zhihu.com/?target=https://icavan.github.io/random-notes/DSPARK_ATTENTION_KERNEL_SELECTION_AND_OPTIMIZATION/">DSPARK KERNEL SELECTION AND OPTIMIZATIONS</a></p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2102070940876252660">https://zhuanlan.zhihu.com/p/2102070940876252660</a></li>
 </ul>
@@ -409,7 +561,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

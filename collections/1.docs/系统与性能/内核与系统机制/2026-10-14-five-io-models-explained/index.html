@@ -234,7 +234,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Tue Dec 01">Tue Dec 01</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +255,34 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#一次-IO-的两个阶段">一次 IO 的两个阶段</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#阻塞-IO">阻塞 IO</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#非阻塞-IO">非阻塞 IO</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#IO-多路复用">IO 多路复用</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#信号驱动-IO">信号驱动 IO</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#异步-IO">异步 IO</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#五种模型对比">五种模型对比</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,44 +296,107 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: IO 模型、阻塞&#x2F;非阻塞、IO 多路复用、epoll、异步 IO ｜ 主题：系统与性能&#x2F;内核与系统机制 ｜ 摘要：五种 IO 模型（阻塞&#x2F;非阻塞&#x2F;多路复用&#x2F;信号驱动&#x2F;异步）的系统讲解，以一次 IO 全程为线索。 ｜ 联系：内核与系统机制目录的 IO 基础篇——与 Linux IO 路径（系统调用到 NVMe 驱动）、文件读写过程（内核文件系统侧）、五种 IO 模型语境与 RDMA&#x2F;存储目录（设备侧）构成「模型-路径-文件系统-设备」链。</p>
 </blockquote>
-<p>一次 IO 到底经历了什么？一篇讲清操作系统的五种 IO 模型<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E5%86%85%E6%A0%B8%E4%B8%8E%E7%B3%BB%E7%BB%9F%E6%9C%BA%E5%88%B6/2026-10-14-five-io-models-explained/asset/cac34cf4d8.jpg" alt="图片"><br>imDwAaY</p>
-<p>​关注他<br>1 人赞同了该文章</p>
 <p>读一个网络连接，代码就一行：</p>
-<p>n &#x3D; read(sockfd, buf, len);</p>
-<p>看着和读文件没区别，可这一行挂在那儿的时间可能有好几秒——因为数据还在网络上，一点一点往这边爬。这期间线程会不会被卡住、还能不能去干别的，”IO 模型”回答的就是这个问题。</p>
-<p>阻塞、非阻塞、多路复用、信号驱动、异步这五种模型经常被摆在一起，它们其实只是在同一件事上做了不同的选择。要看清这些选择，得先知道一次 IO 到底经历了什么。</p>
-<p>一次 IO 的两个阶段以读网络为例，read 一个 socket 背后是两件分开的事：</p>
-<ul>
-<li>等数据就绪。数据在网络上，先要到网卡、再进内核里这个 socket 的接收缓冲区。数据没到齐之前，缓冲区是空的。</li>
-<li>把数据拷到用户空间。数据到了内核还不算完，read 得把它从内核缓冲区复制到你传进去的 buf 里，复制完 read 才返回。   发起 read<br>│<br>▼<br>┌──────────────┐   阶段①  等数据就绪<br>│ 内核等待数据  │  ←── 数据从网络到达网卡、进内核 socket 缓冲区<br>└──────────────┘<br>│<br>▼<br>┌──────────────┐   阶段②  拷贝<br>│ 内核拷贝数据  │  ←── 从内核缓冲区复制到用户 buf<br>└──────────────┘<br>│<br>▼<br>  read 返回 n<br>这两个阶段合起来才是一次完整的 IO。五种模型的全部区别，就落在这两个阶段上：每一步进程要不要被阻塞，是谁在等，谁在拷。 记住这张两段式的图，后面每一节都是往它上面填一种做法。</li>
-</ul>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">n = read(sockfd, buf, len);</span><br></pre></td></tr></table></figure>
+
+<p>看着和读文件没区别，可这一行挂在那儿的时间可能有好几秒——因为数据还在网络上，一点一点往这边爬。这期间线程会不会被卡住、还能不能去干别的，”<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=IO+%E6%A8%A1%E5%9E%8B&zhida_source=entity">IO 模型</a>“回答的就是这个问题。</p>
+<p>阻塞、非阻塞、<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8&zhida_source=entity">多路复用</a>、信号驱动、异步这五种模型经常被摆在一起，它们其实只是在同一件事上做了不同的选择。要看清这些选择，得先知道一次 IO 到底经历了什么。</p>
+<hr>
+<h2 id="一次-IO-的两个阶段"><a href="#一次-IO-的两个阶段" class="headerlink" title="一次 IO 的两个阶段"></a>一次 IO 的两个阶段</h2><p>以读网络为例，<code>read</code> 一个 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=socket&zhida_source=entity">socket</a> 背后是两件分开的事：</p>
+<ol>
+<li><strong>等数据就绪</strong>。数据在网络上，先要到网卡、再进内核里这个 socket 的接收缓冲区。数据没到齐之前，缓冲区是空的。</li>
+<li><strong>把数据拷到用户空间</strong>。数据到了内核还不算完，<code>read</code> 得把它从内核缓冲区复制到你传进去的 <code>buf</code> 里，复制完 <code>read</code> 才返回。</li>
+</ol>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"> 发起 read</span><br><span class="line">    │</span><br><span class="line">    ▼</span><br><span class="line">┌──────────────┐   阶段①  等数据就绪</span><br><span class="line">│ 内核等待数据  │  ←── 数据从网络到达网卡、进内核 socket 缓冲区</span><br><span class="line">└──────────────┘</span><br><span class="line">    │</span><br><span class="line">    ▼</span><br><span class="line">┌──────────────┐   阶段②  拷贝</span><br><span class="line">│ 内核拷贝数据  │  ←── 从内核缓冲区复制到用户 buf</span><br><span class="line">└──────────────┘</span><br><span class="line">    │</span><br><span class="line">    ▼</span><br><span class="line">  read 返回 n</span><br></pre></td></tr></table></figure>
+
+<p>这两个阶段合起来才是一次完整的 IO。<strong>五种模型的全部区别，就落在这两个阶段上：每一步进程要不要被阻塞，是谁在等，谁在拷。</strong> 记住这张两段式的图，后面每一节都是往它上面填一种做法。</p>
 <p>CS162 Note5 里一次 IO 请求的生命周期讲的是请求从系统调用到设备驱动的路径，可以对照着看，那篇看的是”请求往下走了哪几层”，这里看的是”进程在每一层上等不等”。</p>
-<p>阻塞 IO最直白的做法。进程调 read，数据没到就把进程挂起(进入睡眠状态)，让出 CPU，一直等到两个阶段都做完才醒过来。</p>
-<p>进程   read ────────── 阻塞(睡眠) ────────── read 返回<br>内核        等数据就绪 ———→ 数据到了 ———→ 拷贝到用户<br>阶段①阻塞，阶段②也阻塞。一个线程盯一个连接，连接一多就得开一堆线程，而每个线程大部分时间都在睡觉。这就是最原始的服务器模型。</p>
-<p>非阻塞 IO进程不想睡，就把 fd 设成非阻塞(O_NONBLOCK)。再调 read，数据没到不会挂起，而是立刻返回一个错误 EWOULDBLOCK，意思是”还没好，等会儿再来”。于是进程只能不停地问：</p>
-<p>进程   read→EWOULDBLOCK  read→EWOULDBLOCK  read→EWOULDBLOCK  read→就绪┐<br>内核        没数据            没数据            没数据         有数据 → 拷贝<br>阶段①变成了”轮询”，进程不睡了，但要反复空转着问内核，白白烧 CPU。阶段②(拷贝)该阻塞还是阻塞。应用得自己写循环去问，问的间隔还得拿捏——问太勤空耗，问太疏延迟高。</p>
-<p>IO 多路复用非阻塞的问题在于”一个线程只盯一个 fd，还得自己轮询”。多路复用把这活儿交给内核：一次系统调用同时盯一大堆 fd，谁就绪了内核告诉你。</p>
-<p>select(maxfd+1,  readfds, NULL, NULL, NULL);   &#x2F;&#x2F; 或 poll &#x2F; epoll_wait</p>
-<p>进程平时阻塞在 select 上，只要盯的 fd 里任意一个有数据了，select 就返回，进程再对那个就绪的 fd 调一次 read(这一下拷贝还是阻塞的)。</p>
-<p>进程   select ─── 阻塞等任意 fd 就绪 ─── 返回「fd&#x3D;7 就绪」── read(fd7) ── 拷贝 ── 返回<br>内核        盯着 fd 3,5,7          fd7 有数据                      拷贝 fd7</p>
-<p>关键在阶段①的”等”被合并了：一个线程就能等成千上万个连接，谁有事才处理谁。这是现在所有高并发网络服务的地基。</p>
-<p>三种实现里 select、poll 每轮都要把全部 fd 重新交给内核检查一遍，fd 一多就是线性扫描；select 的 fd 数还被 FD_SETSIZE 卡在 1024。epoll 把 fd 一次性注册进内核(存在红黑树里)，就绪的 fd 由内核主动塞进一个就绪链表，epoll_wait 直接取这个链表，不用每轮重扫，也没有数量上限。CS162 Note5 的 Socket 一节有 echo server 的例子，配合着看更直观。</p>
-<p>注意 select &#x2F; epoll 这些经常被叫成”异步”，其实它们是同步的——select 返回之后，真正把数据搬进用户空间的那次 read，还是会让进程阻塞。它只是让”等”变高效了，没让”拷”跑到后台去。信号驱动 IO换一种不轮询的等法：进程先用 fcntl 给 socket 设上 O_ASYNC、指定接收信号的进程，然后去干别的。等数据真到了，内核给进程发一个 SIGIO 信号，进程在信号处理函数里再调 read 把数据取走。</p>
-<p>进程   设 SIGIO ── 干别的 ───────────── 收到 SIGIO ── read ── 拷贝 ── 返回<br>内核        等数据就绪 ———→ 就绪 → 发信号             拷贝</p>
-<p>阶段①不阻塞了(由信号异步通知)，但阶段②的拷贝还是在 read 里同步做。这种做法用得很少，一是信号编程本身就麻烦(能在信号处理函数里安全调用的函数很受限)，二是它只能应对”数据到了”这一种事件，连接一多还不如直接上 epoll。</p>
-<p>异步 IO前面四种不管怎么折腾阶段①，阶段②的拷贝都得进程自己动手，一动手就阻塞。异步 IO 把这最后一块也交出去：进程调 aio_read 后立刻返回，连拷贝都不用管，内核把”等数据”和”拷数据”全干完，完事再通知进程。</p>
-<p>struct aiocb cb &#x3D; { .aio_fildes &#x3D; fd, .aio_buf &#x3D; buf, .aio_nbytes &#x3D; len, … };<br>aio_read( cb);       &#x2F;&#x2F; 立刻返回，进程可以接着干别的<br>&#x2F;&#x2F; …之后通过 aio_error &#x2F; 信号 &#x2F; 回调得知完成</p>
-<p>进程   aio_read ── 立刻返回，干别的 ────────────── 收到完成通知 ── 数据已在 buf 里<br>内核          等数据就绪 ———→ 拷贝到用户 buf ———→ 发通知</p>
-<p>两个阶段都不阻塞进程，这才是”异步 IO”这个词真正的意思。</p>
-<p>Linux 上这块历史绕：POSIX 的 aio_* 在 glibc 里是用用户态线程池模拟出来的；内核原生的 AIO(io_submit)又只对 O_DIRECT 生效，对普通文件和 socket 都不好使。直到 2019 年的 io_uring，Linux 才算把”真正的异步 IO”做成了通用能力。</p>
-<p>五种模型对比模型阶段① 等数据阶段② 拷贝同步 &#x2F; 异步阻塞 IO阻塞阻塞同步非阻塞 IO轮询，不阻塞但空转阻塞同步IO 多路复用阻塞在 select&#x2F;epoll 上阻塞同步信号驱动 IO不阻塞，信号通知阻塞同步异步 IO不阻塞不阻塞异步判断一个模型是不是异步，只看阶段②：数据从内核缓冲区拷到用户缓冲区这一步，进程要不要亲自参与。</p>
-<p>阻塞、非阻塞、多路复用、信号驱动这四种，最后都得进程自己调 read 去把数据搬回来，搬的时候会阻塞，所以它们全都是同步 IO——包括那个最常被误叫成异步的 epoll。只有异步 IO 连拷贝都扔给了内核，进程从头到尾没被卡住，这才是真正的异步。</p>
-<p>发布于 2026-10-14 22:15・重庆・包含 AI 辅助创作 作者对内容负责<br>操作系统</p>
-<p>数字IC后端，如何快速入门？<br>有一段时间没聊后端了，前两年提到后端，大多数朋友的印象里都带着“薪资低、技术含量低”这类刻板标签。 两年后的现在，无论是入行门槛和薪资，还是技术含量，相信大家也该对后端有所改…有一段时间没聊后端了，前两年提到后端，大多数朋友的印象里都带着“薪资低、技术含量低”这类刻板标签。 两年后的现在，无论是入行门槛和薪资，还是技术含量，相信大家也该对后端有所改…</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/%E5%86%85%E6%A0%B8%E4%B8%8E%E7%B3%BB%E7%BB%9F%E6%9C%BA%E5%88%B6/2026-10-14-five-io-models-explained/asset/bd3d0df9d4.jpg" alt="图片"><br>叩持电子（IC修真院）</p>
-<p>100+热议</p>
-<p>​赞同 1​​添加评论​4 ​喜欢​分享</p>
-<p>​申请转载​​</p>
+<hr>
+<h2 id="阻塞-IO"><a href="#阻塞-IO" class="headerlink" title="阻塞 IO"></a><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E9%98%BB%E5%A1%9E+IO&zhida_source=entity">阻塞 IO</a></h2><p>最直白的做法。进程调 <code>read</code>，数据没到就把进程挂起(进入睡眠状态)，让出 CPU，一直等到两个阶段都做完才醒过来。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">进程   read ────────── 阻塞(睡眠) ────────── read 返回</span><br><span class="line">内核        等数据就绪 ———→ 数据到了 ———→ 拷贝到用户</span><br></pre></td></tr></table></figure>
+
+<p>阶段①阻塞，阶段②也阻塞。一个线程盯一个连接，连接一多就得开一堆线程，而每个线程大部分时间都在睡觉。这就是最原始的服务器模型。</p>
+<hr>
+<h2 id="非阻塞-IO"><a href="#非阻塞-IO" class="headerlink" title="非阻塞 IO"></a><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E9%9D%9E%E9%98%BB%E5%A1%9E+IO&zhida_source=entity">非阻塞 IO</a></h2><p>进程不想睡，就把 fd 设成非阻塞(<code>O_NONBLOCK</code>)。再调 <code>read</code>，数据没到不会挂起，而是<strong>立刻返回一个错误 <code>EWOULDBLOCK</code></strong>，意思是”还没好，等会儿再来”。于是进程只能不停地问：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">进程   read→EWOULDBLOCK  read→EWOULDBLOCK  read→EWOULDBLOCK  read→就绪┐</span><br><span class="line">内核        没数据            没数据            没数据         有数据 → 拷贝</span><br></pre></td></tr></table></figure>
+
+<p>阶段①变成了”轮询”，进程不睡了，但要反复空转着问内核，<strong>白白烧 CPU</strong>。阶段②(拷贝)该阻塞还是阻塞。应用得自己写循环去问，问的间隔还得拿捏——问太勤空耗，问太疏延迟高。</p>
+<hr>
+<h2 id="IO-多路复用"><a href="#IO-多路复用" class="headerlink" title="IO 多路复用"></a>IO 多路复用</h2><p>非阻塞的问题在于”一个线程只盯一个 fd，还得自己轮询”。多路复用把这活儿交给内核：<strong>一次系统调用同时盯一大堆 fd，谁就绪了内核告诉你。</strong></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">select(maxfd+1, &amp;readfds, NULL, NULL, NULL);   // 或 poll / epoll_wait</span><br></pre></td></tr></table></figure>
+
+<p>进程平时阻塞在 <code>select</code> 上，只要盯的 fd 里任意一个有数据了，<code>select</code> 就返回，进程再对那个就绪的 fd 调一次 <code>read</code>(这一下拷贝还是阻塞的)。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">进程   select ─── 阻塞等任意 fd 就绪 ─── 返回「fd=7 就绪」── read(fd7) ── 拷贝 ── 返回</span><br><span class="line">内核        盯着 fd 3,5,7          fd7 有数据                      拷贝 fd7</span><br></pre></td></tr></table></figure>
+
+<p>关键在<strong>阶段①的”等”被合并了</strong>：一个线程就能等成千上万个连接，谁有事才处理谁。这是现在所有高并发网络服务的地基。</p>
+<p>三种实现里 <code>select</code>、<code>poll</code> 每轮都要把全部 fd 重新交给内核检查一遍，fd 一多就是线性扫描；<code>select</code> 的 fd 数还被 <code>FD_SETSIZE</code> 卡在 1024。<code>epoll</code> 把 fd 一次性注册进内核(存在<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E7%BA%A2%E9%BB%91%E6%A0%91&zhida_source=entity">红黑树</a>里)，就绪的 fd 由内核主动塞进一个就绪链表，<code>epoll_wait</code> 直接取这个链表，<strong>不用每轮重扫，也没有数量上限</strong>。CS162 Note5 的 Socket 一节有 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=echo+server&zhida_source=entity">echo server</a> 的例子，配合着看更直观。</p>
+<blockquote>
+<p>注意</p>
+<p>select</p>
+<p> &#x2F;</p>
+<p>epoll</p>
+<p> 这些经常被叫成”异步”，其实它们是</p>
+<p>同步</p>
+<p>的——</p>
+<p>select</p>
+<p> 返回之后，真正把数据搬进用户空间的那次</p>
+<p>read</p>
+<p>，还是会让进程阻塞。它只是让”等”变高效了，没让”拷”跑到后台去。</p>
+</blockquote>
+<hr>
+<h2 id="信号驱动-IO"><a href="#信号驱动-IO" class="headerlink" title="信号驱动 IO"></a><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E4%BF%A1%E5%8F%B7%E9%A9%B1%E5%8A%A8+IO&zhida_source=entity">信号驱动 IO</a></h2><p>换一种不轮询的等法：进程先用 <code>fcntl</code> 给 socket 设上 <code>O_ASYNC</code>、指定接收信号的进程，然后去干别的。等数据真到了，内核给进程发一个 <code>SIGIO</code> 信号，进程在信号处理函数里再调 <code>read</code> 把数据取走。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">进程   设 SIGIO ── 干别的 ───────────── 收到 SIGIO ── read ── 拷贝 ── 返回</span><br><span class="line">内核        等数据就绪 ———→ 就绪 → 发信号             拷贝</span><br></pre></td></tr></table></figure>
+
+<p>阶段①不阻塞了(由信号异步通知)，但阶段②的拷贝还是在 <code>read</code> 里同步做。这种做法用得很少，一是信号编程本身就麻烦(能在信号处理函数里安全调用的函数很受限)，二是它只能应对”数据到了”这一种事件，连接一多还不如直接上 <code>epoll</code>。</p>
+<hr>
+<h2 id="异步-IO"><a href="#异步-IO" class="headerlink" title="异步 IO"></a><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=%E5%BC%82%E6%AD%A5+IO&zhida_source=entity">异步 IO</a></h2><p>前面四种不管怎么折腾阶段①，<strong>阶段②的拷贝都得进程自己动手，一动手就阻塞</strong>。异步 IO 把这最后一块也交出去：进程调 <code>aio_read</code> 后立刻返回，连拷贝都不用管，内核把”等数据”和”拷数据”全干完，完事再通知进程。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">struct aiocb cb = &#123; .aio_fildes = fd, .aio_buf = buf, .aio_nbytes = len, ... &#125;;</span><br><span class="line">aio_read(&amp;cb);       // 立刻返回，进程可以接着干别的</span><br><span class="line">// ...之后通过 aio_error / 信号 / 回调得知完成</span><br><span class="line"></span><br><span class="line">进程   aio_read ── 立刻返回，干别的 ────────────── 收到完成通知 ── 数据已在 buf 里</span><br><span class="line">内核          等数据就绪 ———→ 拷贝到用户 buf ———→ 发通知</span><br></pre></td></tr></table></figure>
+
+<p><strong>两个阶段都不阻塞进程</strong>，这才是”异步 IO”这个词真正的意思。</p>
+<p>Linux 上这块历史绕：POSIX 的 <code>aio_*</code> 在 glibc 里是用用户态线程池模拟出来的；内核原生的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=285438753&content_type=Article&match_order=1&q=AIO&zhida_source=entity">AIO</a>(<code>io_submit</code>)又只对 <code>O_DIRECT</code> 生效，对普通文件和 socket 都不好使。直到 2019 年的 <code>io_uring</code>，Linux 才算把”真正的异步 IO”做成了通用能力。</p>
+<hr>
+<h2 id="五种模型对比"><a href="#五种模型对比" class="headerlink" title="五种模型对比"></a>五种模型对比</h2><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>阶段① 等数据</th>
+<th>阶段② 拷贝</th>
+<th>同步 &#x2F; 异步</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>阻塞 IO</td>
+<td>阻塞</td>
+<td>阻塞</td>
+<td>同步</td>
+</tr>
+<tr>
+<td>非阻塞 IO</td>
+<td>轮询，不阻塞但空转</td>
+<td>阻塞</td>
+<td>同步</td>
+</tr>
+<tr>
+<td>IO 多路复用</td>
+<td>阻塞在 select&#x2F;epoll 上</td>
+<td>阻塞</td>
+<td>同步</td>
+</tr>
+<tr>
+<td>信号驱动 IO</td>
+<td>不阻塞，信号通知</td>
+<td>阻塞</td>
+<td>同步</td>
+</tr>
+<tr>
+<td>异步 IO</td>
+<td>不阻塞</td>
+<td>不阻塞</td>
+<td>异步</td>
+</tr>
+</tbody></table>
+<p>判断一个模型是不是异步，<strong>只看阶段②</strong>：数据从内核缓冲区拷到用户缓冲区这一步，进程要不要亲自参与。</p>
+<p>阻塞、非阻塞、多路复用、信号驱动这四种，最后都得进程自己调 <code>read</code> 去把数据搬回来，搬的时候会阻塞，所以它们<strong>全都是同步 IO</strong>——包括那个最常被误叫成异步的 <code>epoll</code>。只有异步 IO 连拷贝都扔给了内核，进程从头到尾没被卡住，这才是真正的异步。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2093826875692939048">https://zhuanlan.zhihu.com/p/2093826875692939048</a></li>
 </ul>
@@ -352,7 +443,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Tue Dec 01。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

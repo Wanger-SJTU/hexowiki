@@ -236,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -257,6 +257,30 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#基础原理">基础原理</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#训练难点">训练难点</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#难点一：负载均衡与模型性能的权衡">难点一：负载均衡与模型性能的权衡</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#难点二：RL阶段训练不稳定">难点二：RL阶段训练不稳定</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#难点三：专家并行的考量">难点三：专家并行的考量</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#工具推荐">工具推荐</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -270,56 +294,52 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: MoE、post-training、路由稳定性 ｜ 主题：LLM 推理与架构&#x2F;MoE ｜ 摘要：MoE 模型微调&#x2F;对齐阶段的路由漂移与训练不稳定经验。 ｜ 联系：与 MoE 负载均衡综述（训练侧 aux loss）、清华统计学篇（Router 几何）构成训练-理论-工程三角；RL Infra 目录 GLM-5.2 弃 GRPO 篇为对齐侧对照。</p>
 </blockquote>
-<p>moe架构的post-training难点与经验分享<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/893467c537.jpg" alt="图片"><br>燕雄飞的一天</p>
-<p>只为记录</p>
-<p>​关注他<br>suc16 等 138 人赞同了该文章</p>
-<p>无论是开源还是顶尖商业模型，moe架构已经成为绝对主流，区别于dense模型，在sft和rl阶段有什么独特的训练难点或者挑战，对于这些挑战如何缓解。期望从基础原理入手，看如何训练moe架构？<br>TL;DR<br>1、对于负载均衡与模型性能的权衡，aux_loss超参设置需要做对比实验<br>2、对于RL阶段训练不稳定，RoutingReplay是可以有效缓解训推差异和策略滞后性<br>3、对于专家并行，配合EP和ETP使用</p>
-<p>基础原理1、原理解读<br>2017年由Google Brain团队的大佬Noam Shazeer[1]提出MoE（Sparsely-Gated Mixture-of-Experts）架构，核心是一个 trainable gating network决定针对每一个输入样本，应该挑选哪几个“专家”来处理。moe架构来源于“conditional computation”思想，本质就是针对不同的输入样本，只激活网络中的一部分，让其他部分保持“沉默”（即不参与计算）<br>目前moe架构的几乎没变，因此这篇paper的图和公式依旧不过时</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/b484652a5c.jpg" alt="图片"><br>–整体架构： 混合专家（MoE）层由一组<span class="math-tex math-display" data-display="1" data-tex="n"></span>个expert networks 和一个“gating network” 组成，其中门控网络的输出是一个稀疏的<span class="math-tex math-display" data-display="1" data-tex="n"></span>维向量。图上图展示了该 MoE 模块的架构概览。这些“expert”本身也是networks，且每个专家都拥有各自独立的参数，并要求这些专家能够接收相同尺寸的输入并产生相同尺寸的输出<br>–形式定义：对于给定的输入 x ，我们用 G(x) 表示门控网络的输出，用 <span class="math-tex" data-display="0" data-tex="E_i"></span>(x) 表示第 i 个专家网络的输出，MoE 模块的输出 y 可以写成如下形式y &#x3D; $sum_{i&#x3D;1}<span class="math-tex" data-display="0" data-tex="^{n} G(x)_i"></span>E_i$(x) 其中，门控网络的结构如下：保留topk个输出，其余赋值为负无穷，经过softmax后权重为0</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="G(x) = \text{Softmax}(\text{KeepTopK}(H(x), k))\text{KeepTopK}(v, k)_i =  \begin{cases}  v_i   \text{if } v_i \text{ is in the top } k \text{ elements of } v. \\ -\infty   \text{otherwise.} \end{cases}"></span><br>2、负载均衡<br>负载均衡是moe架构训练中最核心的难点之一，Gating Network在训练早期往往会倾向于给少数几个特定的“expert”分配很高的权重，如果某个expert被选中的次数多，它得到的训练机会就多，它的性能提升就比其他“休息”的expert快，因为这个expert变强了，gating network下次就更愿意选它。最终导致只有少数几个expert在干活，而成千上万的其他expert根本没机会参与训练，变成了“僵尸expert”，这极大地浪费了模型的参数容量<br>目前有两种在顶尖开源模型经过验证的负载均衡策略，一种是aux_loss（qwen系列等），一种是aux_loss_free（deepseek系列等）</p>
+<p>无论是开源还是顶尖商业模型，moe架构已经成为绝对主流，区别于<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=dense%E6%A8%A1%E5%9E%8B&zhida_source=entity">dense模型</a>，<strong>在<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=sft&zhida_source=entity">sft</a>和rl阶段有什么独特的训练难点或者挑战，对于这些挑战如何缓解</strong>。期望从基础原理入手，看如何训练<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=2&q=moe%E6%9E%B6%E6%9E%84&zhida_source=entity">moe架构</a>？<br>TL;DR<br>1、对于<strong>负载均衡与模型性能的权衡</strong>，<strong>aux_loss超参</strong>设置需要做对比实验<br>2、对于<strong>RL阶段训练不稳定</strong>，<strong><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=RoutingReplay&zhida_source=entity">RoutingReplay</a><strong>是可以有效缓解训推差异和策略滞后性<br>3、对于</strong>专家并行</strong>，配合**<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=EP&zhida_source=entity">EP</a>和ETP**使用</p>
+<h2 id="基础原理"><a href="#基础原理" class="headerlink" title="基础原理"></a>基础原理</h2><p><strong>1、原理解读</strong><br>2017年由Google Brain团队的大佬<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=Noam+Shazeer&zhida_source=entity">Noam Shazeer</a>[1]提出MoE（Sparsely-Gated Mixture-of-Experts）架构，核心是一个 trainable <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=gating+network&zhida_source=entity">gating network</a>决定针对每一个输入样本，应该挑选哪几个“专家”来处理。moe架构来源于“<strong><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=conditional+computation&zhida_source=entity">conditional computation</a></strong>”思想，本质就是针对不同的输入样本，只激活网络中的一部分，让其他部分保持“沉默”（即不参与计算）<br>目前moe架构的几乎没变，因此这篇paper的图和公式依旧不过时</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/6ce594ce12.jpg" alt="图片"></p>
+<p>–<strong>整体架构</strong>： 混合专家（MoE）层由一组<span class="math-tex math-display" data-display="1" data-tex="n"></span>个expert networks 和一个“gating network” 组成，其中门控网络的输出是一个稀疏的<span class="math-tex math-display" data-display="1" data-tex="n"></span>维向量。图上图展示了该 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=MoE+%E6%A8%A1%E5%9D%97&zhida_source=entity">MoE 模块</a>的架构概览。这些“expert”本身也是networks，且每个专家都拥有各自独立的参数，并要求这些专家能够接收相同尺寸的输入并产生相同尺寸的输出<br>–<strong>形式定义</strong>：对于给定的输入 <span class="math-tex" data-display="0" data-tex="x"></span> ，我们用 <span class="math-tex" data-display="0" data-tex="G(x)"></span> 表示门控网络的输出，用 <span class="math-tex" data-display="0" data-tex="E_i(x)"></span> 表示第 <span class="math-tex" data-display="0" data-tex="i"></span> 个专家网络的输出，MoE 模块的输出 <span class="math-tex" data-display="0" data-tex="y"></span> 可以写成如下形式<span class="math-tex math-display" data-display="1" data-tex="y = \sum_{i=1}^{n} G(x)_i E_i(x)"></span> 其中，门控网络的结构如下：保留topk个输出，其余赋值为负无穷，经过softmax后权重为0</p>
+<p>$G(x) &#x3D; \text{Softmax}(\text{KeepTopK}(H(x), k))<span class="math-tex math-display" data-display="1" data-tex="$\text{KeepTopK}(v, k)_i =  \begin{cases}  v_i &amp; \text{if } v_i \text{ is in the top } k \text{ elements of } v. \\ -\infty &amp; \text{otherwise.} \end{cases}"></span><br><strong>2、负载均衡</strong><br>负载均衡是moe架构训练中最核心的难点之一，Gating Network在训练早期往往会倾向于给少数几个特定的“expert”分配很高的权重，如果某个expert被选中的次数多，它得到的训练机会就多，它的性能提升就比其他“休息”的expert快，因为这个expert变强了，gating network下次就更愿意选它。最终导致只有少数几个expert在干活，而成千上万的其他expert根本没机会参与训练，变成了“僵尸expert”，这极大地浪费了模型的参数容量<br>目前<strong>有两种在顶尖开源模型经过验证的负载均衡策略，一种是aux_loss（qwen系列等），一种是aux_loss_free（deepseek系列等）</strong></p>
 <ul>
-<li><p>aux_loss：2022年，还是由Google团队大佬Noam Shazeer提出影响力极大的switch transformer[2]，提出的负载均衡策略沿用至今。核心是设计了一个辅助loss来确保所有expert处理的 Token数量大致相等： \mathrm{loss} &#x3D; \alpha \cdot N \cdot $sum_{i&#x3D;1}<span class="math-tex" data-display="0" data-tex="^N"></span>f_i<span class="math-tex" data-display="0" data-tex="\cdot"></span>P_i 其中， f_i$ (实际分配比例)在当前这一Batch中，实际上有多少比例的token被分给了第 i 个expert<br><span class="math-tex" data-display="0" data-tex="f_i"></span> &#x3D; \frac{1}{T} $sum_{x \in B} \mathbb{I}{\arg\max p(x) &#x3D; i} 其中， P_i$ (预测概率比例)gating network对第 i 个expert的“平均偏好”程度<br><span class="math-tex" data-display="0" data-tex="P_i"></span> &#x3D; \frac{1}{T} $sum_{x \in B}$ $p_i$(x) 无论是实际分配还是预测概率，目标是让每个专家都分到 1&#x2F;N 的token，因此这个loss最小值1</p>
-</li>
-<li><p>aux_loss_free：2024年，由DeepSeek团队提出deepseek v3的核心组件策略loss-free balancing，无需在loss里面增加辅助项，也就不会影响模型性能。</p>
-</li>
-<li><p>g’_{i,t} &#x3D; \begin{cases} <span class="math-tex" data-display="0" data-tex="s_{i,t}"></span>,   \text{if } <span class="math-tex" data-display="0" data-tex="s_{i,t}"></span> + <span class="math-tex" data-display="0" data-tex="b_i"></span> \in \mathrm{TopK}\left( { <span class="math-tex" data-display="0" data-tex="s_{j,t}"></span> + <span class="math-tex" data-display="0" data-tex="b_j"></span> \mid 1 \le j \le <span class="math-tex" data-display="0" data-tex="N_r"></span> }, <span class="math-tex" data-display="0" data-tex="K_r"></span> \right), \ 0,   \text{otherwise}. \end{cases} 其中， <span class="math-tex" data-display="0" data-tex="s_{i,t}"></span> 是第 i 个expert 原始的gating score（未topk选择之前）； <span class="math-tex" data-display="0" data-tex="s_{j,t}"></span>+<span class="math-tex" data-display="0" data-tex="b_i"></span> 是加上bias的得分，可以看出这个：选Top-K的时候，看的是加了偏置后的分数；但在计算输出（权重）的时候，依然用原始gating score<br> <span class="math-tex" data-display="0" data-tex="b_i"></span> 更新是根据前一个batch的负载情况动态更新调节训练难点难点一：负载均衡与模型性能的权衡在 MoE 架构训练中，辅助损失（Auxiliary Loss）的权重调节是核心挑战。虽然增加aux_loss能强制专家负载均匀分布，但由于其梯度会干扰主任务的学习逻辑，权重过大会导致模型性能（Eval Loss）显著下降<br>–模型性能：<br>实验数据显示，aux_loss权重越小，模型收敛效果越好（如图中蓝色实线所示）</p>
-</li>
+<li><strong>aux_loss</strong>：2022年，还是由Google团队大佬Noam Shazeer提出影响力极大的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=switch+transformer&zhida_source=entity">switch transformer</a>[2]，提出的负载均衡策略沿用至今。核心是设计了一个辅助loss来确保所有expert处理的 Token数量大致相等： <span class="math-tex math-display" data-display="1" data-tex="\mathrm{loss} = \alpha \cdot N \cdot \sum_{i=1}^N f_i \cdot P_i"></span> 其中， <span class="math-tex" data-display="0" data-tex="f_i"></span> (实际分配比例)在当前这一Batch中，实际上有多少比例的token被分给了第 <span class="math-tex" data-display="0" data-tex="i"></span> 个expert<br><span class="math-tex math-display" data-display="1" data-tex="f_i = \frac{1}{T} \sum_{x \in B} \mathbb{I}\{\arg\max p(x) = i\}"></span> 其中， <span class="math-tex" data-display="0" data-tex="P_i"></span> (预测概率比例)gating network对第 <span class="math-tex" data-display="0" data-tex="i"></span> 个expert的“平均偏好”程度<br><span class="math-tex math-display" data-display="1" data-tex="P_i = \frac{1}{T} \sum_{x \in B} p_i(x)"></span> 无论是实际分配还是预测概率，目标是让每个专家都分到 <span class="math-tex" data-display="0" data-tex="1/N"></span> 的token，因此这个loss最小值1</li>
+<li>**aux_loss_free：**2024年，由<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=DeepSeek%E5%9B%A2%E9%98%9F&zhida_source=entity">DeepSeek团队</a>提出deepseek v3的核心组件策略loss-free balancing，无需在loss里面增加辅助项，也就不会影响模型性能。</li>
+<li><span class="math-tex math-display" data-display="1" data-tex="g'_{i,t} = \begin{cases} s_{i,t}, &amp; \text{if } s_{i,t} + b_i \in \mathrm{TopK}\left( \{ s_{j,t} + b_j \mid 1 \le j \le N_r \}, K_r \right), \\ 0, &amp; \text{otherwise}. \end{cases}"></span> 其中， <span class="math-tex" data-display="0" data-tex="s_{i,t}"></span> 是第 <span class="math-tex" data-display="0" data-tex="i"></span> 个expert 原始的gating score（未topk选择之前）； <span class="math-tex" data-display="0" data-tex="s_{j,t}+b_i"></span> 是加上bias的得分，可以看出这个：选Top-K<strong>的时候，看的是加了偏置后的分数；但在计算输出（权重）的时候，依然用原始gating score</strong><br><span class="math-tex" data-display="0" data-tex="b_i"></span> 更新是根据前一个batch的负载情况动态更新调节</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/7b2da1387b_v2-d00f045f2791c0abd0897f7c9789a423_1440w.jpg" alt="图片"><br>–负载均衡：<br>通过相对负载均衡metric来衡量平衡效果，实验数据显示，aux_loss权重越小，模型越不平衡（部分expert过载，部分expert闲置）</p>
+<h2 id="训练难点"><a href="#训练难点" class="headerlink" title="训练难点"></a>训练难点</h2><h3 id="难点一：负载均衡与模型性能的权衡"><a href="#难点一：负载均衡与模型性能的权衡" class="headerlink" title="难点一：负载均衡与模型性能的权衡"></a>难点一：<strong>负载均衡与模型性能的权衡</strong></h3><p>在 MoE 架构训练中，辅助损失（Auxiliary Loss）的权重调节是核心挑战。虽然增加<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=6&q=aux_loss&zhida_source=entity">aux_loss</a>能强制专家负载均匀分布，但由于其梯度会干扰主任务的学习逻辑，权重过大会导致模型性能（Eval Loss）显著下降<br>–<strong>模型性能：</strong><br>实验数据显示，aux_loss权重越小，模型收敛效果越好（如图中蓝色实线所示）</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/807799fa1c.jpg" alt="图片"></p>
+<p>–<strong>负载均衡：</strong><br>通过相对负载均衡metric来衡量平衡效果，实验数据显示，aux_loss权重越小，模型越不平衡（部分expert过载，部分expert闲置）</p>
 <ul>
 <li>实际专家负载：某个专家在训练集上处理的 token 数。</li>
-<li>理论均衡负载：如果所有专家均匀分配任务，每个专家应处理的 token 数（即总 token 数 ÷ 专家数）\text{Relative Expert Load}_i &#x3D; \frac{\text{Actual Load}_i}{\text{Theoretical Balanced Load}}</li>
+<li>理论均衡负载：如果所有专家均匀分配任务，每个专家应处理的 token 数（即总 token 数 ÷ 专家数）</li>
 </ul>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/b7d4c55fee.jpg" alt="图片"></p>
-<p>综合权衡性能与均衡度，超参设为 0.001 是较为理想的平衡点</p>
-<p>难点二：RL阶段训练不稳定RL 训练通常面临“奖励-梯度不匹配”的问题（序列级奖励 vs. Token 级更新），（具体可见[3]证明）其本质源于两大差异：<br>1、训练-推理差异：由于底层基础设施（如计算kernel不同、推理端为了吞吐量关闭了batch-invariant kernels、FP8推理 vs BF16训练）导致的数值误差<br>2、策略滞后性：Rollout策略与当前优化策略之间的差异，这通常由Off-policy更新（大Batch拆分为mini-batch多次更新）引起</p>
-<p>对于MoE模型，上述微小差异会被显著放大：<br>1、路由不一致：即使输入相同，训练和推理引擎的数值微小差异可能导致选中的专家完全不同，极大放大了训练-推理差异<br>2、专家漂移：策略更新不仅改变参数，还改变路由选择，加剧策略滞后性<br>解决方案：Routing Replay技术：<br>–Vanilla Routing Replay（R2）</p>
+<p><span class="math-tex math-display" data-display="1" data-tex="\text{Relative Expert Load}_i = \frac{\text{Actual Load}_i}{\text{Theoretical Balanced Load}}"></span></p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/4b8e53b296.jpg" alt="图片"></p>
+<p>综合权衡性能与均衡度，超参设为 <strong>0.001</strong> 是较为理想的平衡点</p>
+<h3 id="难点二：RL阶段训练不稳定"><a href="#难点二：RL阶段训练不稳定" class="headerlink" title="难点二：RL阶段训练不稳定"></a>难点二：RL阶段训练不稳定</h3><p>RL 训练通常面临“<strong>奖励-梯度不匹配</strong>”的问题（序列级奖励 vs. Token 级更新），（具体可见[3]证明）其本质源于两大差异：<br>1、训练-推理差异：由于底层基础设施（如计算kernel不同、推理端为了吞吐量关闭了batch-invariant kernels、FP8推理 vs BF16训练）导致的数值误差<br>2、策略滞后性：<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=Rollout&zhida_source=entity">Rollout</a>策略与当前优化策略之间的差异，这通常由Off-policy更新（大Batch拆分为mini-batch多次更新）引起</p>
+<p><strong>对于MoE模型，上述微小差异会被显著放大</strong>：<br>1、路由不一致：即使输入相同，训练和推理引擎的数值微小差异可能导致选中的专家完全不同，极大放大了训练-推理差异<br>2、专家漂移：策略更新不仅改变参数，还改变路由选择，加剧策略滞后性<br><strong>解决方案：Routing Replay技术</strong>：<br>–Vanilla Routing Replay（R2）</p>
 <ul>
-<li><p>在梯度更新时，重放训练引擎中 Rollout 策略选中的专家</p>
-</li>
-<li><p>主要减少策略滞后性–Rollout Routing Replay（R3）</p>
-</li>
-<li><p>在训练引擎中重放推理引擎中选中的专家</p>
-</li>
-<li><p>主要减少训练-推理差异最佳实战：（具体实验参考[3]）</p>
-</li>
-<li><p>On-policy &#x2F; 小 Off-policy：推荐 MiniRL + R2 (Vanilla Routing Replay) 。此时 Bias 较小，R2 足以稳定训练。</p>
-</li>
-<li><p>大 Off-policy：推荐 MiniRL + R3 (Rollout Routing Replay) 。此时稳定性压倒一切，R3 能更强力地消除差异。难点三：专家并行的考量参考megatron-bridge中关于专家并行的核心参数解释[4][6]，expert_model_parallel（EP）和 expert_tensor_model_parallel（ETP）是专门针对 Mixture-of-Experts (MoE) 模型设计的并行策略。</p>
-</li>
-<li><p>EP：将模型中的多个专家分配到不同的GPU上</p>
-</li>
-<li><p>ETP：将每一个专家权重进一步切分，分布在多个GPU上<img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/7996a22b27_v2-b2c20f9221ba76f25d52b7a818468f3d_1440w.jpg" alt="图片"></p>
-</li>
+<li>在梯度更新时，重放训练引擎中 Rollout 策略选中的专家</li>
+<li>主要减少策略滞后性</li>
 </ul>
-<p>如果你发现单个专家（Hidden Size 很大）塞不进卡里，你就调大 ETP；如果你发现专家太多了（比如 256 个），你就调大 EP</p>
-<p>工具推荐MOE-Patch 是一个专为 MoE 模型设计的深度监测工具。它通过 Monkey Patch 机制，在不侵入原始训练或推理框架（如 verl, ms-swift , vllm等）源码的前提下，实时捕获并分析路由分布、专家负载、Token 丢弃率等关键指标[5]，弥补当前训练或者推理框架缺乏moe细粒度监测能力</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/9afc5ae861_v2-544ae0b92aa90ef36d5aa5437164b77b_1440w.jpg" alt="图片"></p>
-<p>reference<br>[1] Shazeer, Noam, et al. “Outrageously large neural networks: The sparsely-gated mixture-of-experts layer.” arXiv preprint arXiv:1701.06538 (2017).<br>[2] Fedus, William, Barret Zoph, and Noam Shazeer. “Switch transformers: Scaling to trillion parameter models with simple and efficient sparsity.” Journal of Machine Learning Research 23.120 (2022): 1-39.<br>[3] Zheng, Chujie, et al. “Stabilizing reinforcement learning with llms: Formulation and practices.” arXiv preprint arXiv:2512.01374 (2025).<br>[4]<a target="_blank" rel="noopener" href="https://docs.nvidia.com/nemo/megatron-bridge/latest/parallelisms.html">https://docs.nvidia.com/nemo/megatron-bridge/latest/parallelisms.html</a><br>[5]<a target="_blank" rel="noopener" href="https://github.com/direction-yxf/moe_patch">https://github.com/direction-yxf/moe_patch</a><br>[6]<a target="_blank" rel="noopener" href="https://swift.readthedocs.io/en/latest/Megatron-SWIFT/Command-line-parameters.html">https://swift.readthedocs.io/en/latest/Megatron-SWIFT/Command-line-parameters.html</a></p>
-<p>编辑于 2026-03-19 17:56・北京<br>12项 Harness权益全包，超量尊享 8.8折<br>多模态覆盖 18+旗舰模型、Harness 权益每月赠送、多 Agent 适配 生产力全面扩容查看详情多模态覆盖 18+旗舰模型、Harness 权益每月赠送、多 Agent 适配 生产力全面扩容 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/ddd44129fb_v2-1c5da37aa83c6231c6cd1540923243da_xl.webp_source_d6434cab" alt="图片"><br>阿里云的广告</p>
-<p>​赞同 138​​2 条评论​281 ​3 ​分享</p>
-<p>​申请转载​​</p>
+<p>–Rollout Routing Replay（R3）</p>
+<ul>
+<li>在训练引擎中重放推理引擎中选中的专家</li>
+<li>主要减少训练-推理差异</li>
+</ul>
+<p><strong>最佳实战</strong>：（具体实验参考[3]）</p>
+<ul>
+<li><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=On-policy&zhida_source=entity">On-policy</a> &#x2F; 小 Off-policy：推荐 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=MiniRL&zhida_source=entity">MiniRL</a> + R2 (Vanilla Routing Replay) 。此时 Bias 较小，R2 足以稳定训练。</li>
+<li>大 Off-policy：推荐 MiniRL + R3 (Rollout Routing Replay) 。此时稳定性压倒一切，R3 能更强力地消除差异。</li>
+</ul>
+<h3 id="难点三：专家并行的考量"><a href="#难点三：专家并行的考量" class="headerlink" title="难点三：专家并行的考量"></a>难点三：专家并行的考量</h3><p>参考megatron-bridge中关于专家并行的核心参数解释[4][6]，<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=expert_model_parallel&zhida_source=entity">expert_model_parallel</a>（EP）和 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=expert_tensor_model_parallel&zhida_source=entity">expert_tensor_model_parallel</a>（ETP）是专门针对 Mixture-of-Experts (MoE) 模型设计的并行策略。</p>
+<ul>
+<li>EP：将模型中的多个专家分配到不同的GPU上</li>
+<li>ETP：将每一个专家权重进一步切分，分布在多个GPU上</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/2360f67920.jpg" alt="图片"></p>
+<p>如果你发现单个专家（Hidden Size 很大）塞不进卡里，你就调大 <strong>ETP</strong>；如果你发现专家太多了（比如 256 个），你就调大 <strong>EP</strong></p>
+<h2 id="工具推荐"><a href="#工具推荐" class="headerlink" title="工具推荐"></a>工具推荐</h2><p>MOE-Patch 是一个专为 MoE 模型设计的深度监测工具。它通过 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=Monkey+Patch&zhida_source=entity">Monkey Patch</a> 机制，在不侵入原始训练或推理框架（如 <code>verl</code>, <code>ms-swift</code> , <code>vllm</code>等）源码的前提下，实时捕获并分析路由分布、专家负载、Token 丢弃率等关键指标[5]，弥补当前训练或者推理框架缺乏moe细粒度监测能力</p>
+<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/MoE/2026-03-19-moe-post-training-challenges/asset/9c340d3ef9.jpg" alt="图片"></p>
+<p>reference<br>[1] Shazeer, Noam, et al. “Outrageously large neural networks: The sparsely-gated mixture-of-experts layer.” <em>arXiv preprint arXiv:1701.06538</em> (2017).<br>[2] Fedus, William, Barret Zoph, and Noam Shazeer. “Switch transformers: Scaling to trillion parameter models with simple and efficient <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=sparsity&zhida_source=entity">sparsity</a>.” <em><a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=271725993&content_type=Article&match_order=1&q=Journal+of+Machine+Learning+Research&zhida_source=entity">Journal of Machine Learning Research</a></em> 23.120 (2022): 1-39.<br>[3] Zheng, Chujie, et al. “Stabilizing reinforcement learning with llms: Formulation and practices.” <em>arXiv preprint arXiv:2512.01374</em> (2025).<br>[4]<a href="https://link.zhihu.com/?target=https://docs.nvidia.com/nemo/megatron-bridge/latest/parallelisms.html">https://docs.nvidia.com/nemo/megatron-bridge/latest/parallelisms.html</a><br>[5]<a href="https://link.zhihu.com/?target=https://github.com/direction-yxf/moe_patch">https://github.com/direction-yxf/moe_patch</a><br>[6]<a href="https://link.zhihu.com/?target=https://swift.readthedocs.io/en/latest/Megatron-SWIFT/Command-line-parameters.html">https://swift.readthedocs.io/en/latest/Megatron-SWIFT/Command-line-parameters.html</a></p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2018018879109091590">https://zhuanlan.zhihu.com/p/2018018879109091590</a></li>
 </ul>
@@ -366,7 +386,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>

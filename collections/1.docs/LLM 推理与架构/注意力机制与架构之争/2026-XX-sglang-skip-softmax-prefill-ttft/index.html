@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -254,6 +256,34 @@
   <div class="toc-box__body">
     <ul class="toc-box__list">
       
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#为什么-Attention-可以跳过一部分计算？">为什么 Attention 可以跳过一部分计算？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#具体跳过了什么？">具体跳过了什么？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#THRESHOLD-SCALE-FACTOR-控制什么？">THRESHOLD_SCALE_FACTOR 控制什么？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#为什么默认不开启？">为什么默认不开启？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#在-SGLang-中如何生效？">在 SGLang 中如何生效？</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#推荐值：587-18">推荐值：587.18</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h3">
+        <a class="toc-box__link" href="#为什么推荐-587-18？">为什么推荐 587.18？</a>
+      </li>
+      
       <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
@@ -268,80 +298,111 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: Skip-Softmax、SGLang、Prefill 加速、TTFT、长上下文 ｜ 主题：LLM 推理与架构&#x2F;注意力机制与架构之争 ｜ 摘要：SGLang 用 Skip-Softmax 跳过低贡献块加速 Prefill、降低 TTFT 的长上下文工程实践。 ｜ 联系：与 MAC-Attention 少读 KV（ decode 侧互指）、DoSA Top-K 选择性（同思路）、超长文本加速 summary（全景）构成「跳算-少读-选择性-全景」长上下文加速四线。</p>
 </blockquote>
-<p>SGLang 长上下文优化：用 Skip-Softmax 加速 Prefill、降低 TTFT<br>悟悠</p>
-<p>​关注他<br>23 人赞同了该文章</p>
-<p>在处理长 Prompt 时，Prefill 阶段需要计算大量 Attention，计算量会随上下文长度快速增长，最终成为首 token 延迟（TTFT）的主要瓶颈之一。</p>
+<p>在处理长 Prompt 时，<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=Prefill&zhida_source=entity">Prefill</a> 阶段需要计算大量 Attention，计算量会随上下文长度快速增长，最终成为首 token 延迟（<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=TTFT&zhida_source=entity">TTFT</a>）的主要瓶颈之一。</p>
 <p>SGLang 提供了下面这个环境变量：</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR=587.18"></span><br>开启后，支持该能力的 Attention kernel 会在 Prefill 阶段动态识别“对最终 Attention 输出贡献极小”的 KV Block，并跳过这些 Block 后续的 Softmax、Value 读取和矩阵乘计算。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR=587.18</span><br></pre></td></tr></table></figure>
+
+<p>开启后，支持该能力的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=Attention+kernel&zhida_source=entity">Attention kernel</a> 会在 Prefill 阶段动态识别“对最终 Attention 输出贡献极小”的 KV Block，并跳过这些 Block 后续的 Softmax、Value 读取和矩阵乘计算。</p>
 <p>因此，它减少的不是调度或通信开销，而是 Prefill Attention 本身的计算和访存开销。Prompt 越长，可跳过的低贡献 Block 通常越多，潜在收益也越明显，从而降低长请求的 TTFT。</p>
-<p>该参数默认值是 None，即使用标准的完整 Attention，不跳过任何 Block。</p>
-<p>为什么 Attention 可以跳过一部分计算？在 FlashAttention 一类实现中，Attention 矩阵不会完整地写入显存，而是被拆成多个 Block，使用 Online Softmax 逐块计算。</p>
+<p>该参数默认值是 <code>None</code>，即使用标准的完整 Attention，不跳过任何 Block。</p>
+<h3 id="为什么-Attention-可以跳过一部分计算？"><a href="#为什么-Attention-可以跳过一部分计算？" class="headerlink" title="为什么 Attention 可以跳过一部分计算？"></a>为什么 Attention 可以跳过一部分计算？</h3><p>在 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=FlashAttention&zhida_source=entity">FlashAttention</a> 一类实现中，Attention 矩阵不会完整地写入显存，而是被拆成多个 Block，使用 Online Softmax 逐块计算。</p>
 <p>对于当前 Query Block，kernel 在处理一个新的 KV Block 时，可以比较：</p>
 <ul>
 <li>当前 KV Block 中最大的 Attention score；</li>
-<li>此前计算过程中维护的全局最大 score。如果当前 Block 的最大 score 已经明显低于全局最大值，那么经过 Softmax 的指数归一化后，这个 Block 对最终输出的贡献会非常小。</li>
+<li>此前计算过程中维护的全局最大 score。</li>
 </ul>
+<p>如果当前 Block 的最大 score 已经明显低于全局最大值，那么经过 Softmax 的指数归一化后，这个 Block 对最终输出的贡献会非常小。</p>
 <p>直观来看，假设某个 Block 的 score 比当前最大值低很多：</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="\[ e^{score_{\text{block}}-score_{\max}}\approx 0 \]"></span></p>
+<p><span class="math-tex" data-display="0" data-tex="@@HEXOMATH_0@@"></span></p>
 <p>那么这个 Block 中的 Attention 权重几乎为零，即使继续加载对应的 Value 并计算加权和，对最终结果的影响也很有限。</p>
 <p>Skip-Softmax 利用这一点，直接跳过低贡献 Block 的后续计算。</p>
-<p>具体跳过了什么？这里的“Skip-Softmax”容易让人误以为整个 Attention 都不再执行 Softmax。实际上，它跳过的是被判定为低贡献的 Attention Block，而不是取消整层的 Softmax。</p>
+<h3 id="具体跳过了什么？"><a href="#具体跳过了什么？" class="headerlink" title="具体跳过了什么？"></a>具体跳过了什么？</h3><p>这里的“Skip-Softmax”容易让人误以为整个 Attention 都不再执行 Softmax。实际上，它跳过的是被判定为低贡献的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=Attention+Block&zhida_source=entity">Attention Block</a>，而不是取消整层的 Softmax。</p>
 <p>一个 Block 被跳过后，可以减少：</p>
 <ul>
 <li>Softmax 指数及归一化相关计算；</li>
 <li>Attention probability 与 Value 的矩阵乘；</li>
-<li>对应 Value Block 的显存读取。Prefill 通常具有较大的 Query 长度，需要处理大量 Query-KV Block 组合。跳过一部分 Block 后，可以同时降低 Tensor Core 计算量以及部分显存访问压力。</li>
+<li>对应 Value Block 的显存读取。</li>
 </ul>
-<p>THRESHOLD_SCALE_FACTOR 控制什么？SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR 配置的不是固定稀疏率，而是传递给 kernel 的阈值缩放因子。kernel 会结合序列长度，根据这个因子计算实际使用的跳过阈值。</p>
+<p>Prefill 通常具有较大的 Query 长度，需要处理大量 Query-KV Block 组合。跳过一部分 Block 后，可以同时降低 Tensor Core 计算量以及部分显存访问压力。</p>
+<h3 id="THRESHOLD-SCALE-FACTOR-控制什么？"><a href="#THRESHOLD-SCALE-FACTOR-控制什么？" class="headerlink" title="THRESHOLD_SCALE_FACTOR 控制什么？"></a><code>THRESHOLD_SCALE_FACTOR</code> 控制什么？</h3><p><code>SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR</code> 配置的不是固定稀疏率，而是传递给 kernel 的阈值缩放因子。kernel 会结合序列长度，根据这个因子计算实际使用的跳过阈值。</p>
 <p>之所以需要结合序列长度，是因为上下文越长，Attention 权重通常会分散到更多 token 上。如果始终使用相同的绝对阈值，不同上下文长度下产生的稀疏率可能相差很大。</p>
 <p>一般来说：</p>
 <ul>
 <li>缩放因子越大，跳过条件越激进；</li>
 <li>被跳过的 Block 越多，性能收益可能越高；</li>
-<li>同时，对模型精度和输出一致性的影响也可能越大。它不是“越大越好”的性能参数，而是精度与性能之间的权衡参数。</li>
+<li>同时，对模型精度和输出一致性的影响也可能越大。</li>
 </ul>
-<p>为什么默认不开启？Skip-Softmax 属于近似计算优化。</p>
+<p>它不是“越大越好”的性能参数，而是精度与性能之间的权衡参数。</p>
+<h3 id="为什么默认不开启？"><a href="#为什么默认不开启？" class="headerlink" title="为什么默认不开启？"></a>为什么默认不开启？</h3><p>Skip-Softmax 属于近似计算优化。</p>
 <p>被跳过的 Block 对输出的贡献虽然很小，但不一定严格等于零。因此，开启后模型输出可能与标准 Attention 存在细微差异；当阈值设置得过于激进时，还可能影响模型在长上下文检索、推理和代码生成等任务上的准确率。</p>
 <p>此外，合适的阈值与以下因素有关：</p>
 <ul>
-<li>模型及 Attention 结构；</li>
+<li>模型及 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=Attention+%E7%BB%93%E6%9E%84&zhida_source=entity">Attention 结构</a>；</li>
 <li>Prompt 长度分布；</li>
 <li>Prefill kernel 和 GPU 架构；</li>
 <li>业务对输出精度的要求；</li>
-<li>期望达到的稀疏率。因此，该参数默认是 None，生产环境不应直接照搬其他模型的数值。更稳妥的方式是针对具体模型和业务数据进行校准，同时评估性能与精度。</li>
+<li>期望达到的稀疏率。</li>
 </ul>
-<p>在 SGLang 中如何生效？从当前实现看，SGLang 会读取这个环境变量，并将其作为 skip_softmax_threshold_scale_factor 传给支持 Skip-Softmax 的 TRT-LLM&#x2F;FlashInfer Prefill Attention kernel。</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR= calibrated_value"></span><br>未设置时：</p>
-<p>None → 标准完整 Attention<br>设置后：</p>
-<p>scale factor<br>    ↓<br>kernel 根据序列长度计算阈值<br>    ↓<br>动态识别低贡献 Attention Block<br>    ↓<br>跳过 Softmax、Value 读取及 P×V 计算<br>    ↓<br>减少长 Prompt Prefill 开销<br>    ↓<br>降低 TTFT<br>需要注意，是否实际生效取决于当前使用的 Attention backend、kernel 版本和 GPU 支持情况。例如，SGLang 当前会明确拒绝在 SM120 的 TRT-LLM FMHAv2 Prefill 路径上启用 Skip-Softmax。</p>
-<p>推荐值：587.18如果使用 NVIDIA 实验中的 Qwen3-30B-A3B-Instruct-2507，可以将 587.18 作为 Prefill Skip-Softmax 的推荐起始值：</p>
-<p><span class="math-tex math-display" data-display="1" data-tex="export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR=587.18"></span><br>这个值来自 NVIDIA 对该模型的校准结果，对应约 50% 的目标 Attention Block 稀疏率：</p>
-<p>目标稀疏率Prefill Scale Factor30%104.9740%248.4050%587.1860%1390.6370%3293.04</p>
-<p>实际阈值并不直接等于 587.18，而是由 kernel 根据上下文长度动态计算：</p>
+<p>因此，该参数默认是 <code>None</code>，生产环境不应直接照搬其他模型的数值。更稳妥的方式是针对具体模型和业务数据进行校准，同时评估性能与精度。</p>
+<h3 id="在-SGLang-中如何生效？"><a href="#在-SGLang-中如何生效？" class="headerlink" title="在 SGLang 中如何生效？"></a>在 SGLang 中如何生效？</h3><p>从当前实现看，SGLang 会读取这个环境变量，并将其作为 <code>skip_softmax_threshold_scale_factor</code> 传给支持 Skip-Softmax 的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=282581588&content_type=Article&match_order=1&q=TRT-LLM&zhida_source=entity">TRT-LLM</a>&#x2F;FlashInfer Prefill Attention kernel。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR=&lt;calibrated_value&gt;</span><br></pre></td></tr></table></figure>
+
+<p>未设置时：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">None → 标准完整 Attention</span><br></pre></td></tr></table></figure>
+
+<p>设置后：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">scale factor</span><br><span class="line">    ↓</span><br><span class="line">kernel 根据序列长度计算阈值</span><br><span class="line">    ↓</span><br><span class="line">动态识别低贡献 Attention Block</span><br><span class="line">    ↓</span><br><span class="line">跳过 Softmax、Value 读取及 P×V 计算</span><br><span class="line">    ↓</span><br><span class="line">减少长 Prompt Prefill 开销</span><br><span class="line">    ↓</span><br><span class="line">降低 TTFT</span><br></pre></td></tr></table></figure>
+
+<p>需要注意，是否实际生效取决于当前使用的 Attention backend、kernel 版本和 GPU 支持情况。例如，SGLang 当前会明确拒绝在 SM120 的 TRT-LLM FMHAv2 Prefill 路径上启用 Skip-Softmax。</p>
+<h2 id="推荐值：587-18"><a href="#推荐值：587-18" class="headerlink" title="推荐值：587.18"></a>推荐值：587.18</h2><p>如果使用 NVIDIA 实验中的 <code>Qwen3-30B-A3B-Instruct-2507</code>，可以将 <code>587.18</code> 作为 Prefill Skip-Softmax 的推荐起始值：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">export SGLANG_SKIP_SOFTMAX_PREFILL_THRESHOLD_SCALE_FACTOR=587.18</span><br></pre></td></tr></table></figure>
+
+<p>这个值来自 NVIDIA 对该模型的校准结果，对应约 50% 的目标 Attention Block 稀疏率：</p>
+<table>
+<thead>
+<tr>
+<th>目标稀疏率</th>
+<th>Prefill Scale Factor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>30%</td>
+<td>104.97</td>
+</tr>
+<tr>
+<td>40%</td>
+<td>248.40</td>
+</tr>
+<tr>
+<td>50%</td>
+<td>587.18</td>
+</tr>
+<tr>
+<td>60%</td>
+<td>1390.63</td>
+</tr>
+<tr>
+<td>70%</td>
+<td>3293.04</td>
+</tr>
+</tbody></table>
+<p>实际阈值并不直接等于 <code>587.18</code>，而是由 kernel 根据上下文长度动态计算：</p>
 <p><span class="math-tex math-display" data-display="1" data-tex="\[ \text{threshold} = \frac{\text{threshold\_scale\_factor}} {\text{context length}} \]"></span></p>
 <p>因此，上下文越长，实际使用的阈值越小，从而使不同上下文长度下的 Attention 稀疏率相对稳定。</p>
-<p>为什么推荐 587.18？587.18 对应 50% 的目标稀疏率，是 NVIDIA 实验中相对平衡的配置：</p>
+<h3 id="为什么推荐-587-18？"><a href="#为什么推荐-587-18？" class="headerlink" title="为什么推荐 587.18？"></a>为什么推荐 587.18？</h3><p><code>587.18</code> 对应 50% 的目标稀疏率，是 NVIDIA 实验中相对平衡的配置：</p>
 <ul>
-<li><p>能够跳过约一半低贡献 Attention Block；</p>
-</li>
-<li><p>可以获得较明确的 Prefill 和 TTFT 收益；</p>
-</li>
-<li><p>相比更激进的 60%～90% 稀疏率，精度风险相对可控；</p>
-</li>
-<li><p>适合作为性能与模型质量之间的折中起点。在 NVIDIA 的端到端实验中，50% 目标稀疏率带来了以下效果：</p>
-</li>
-<li><p>LongBench V1，平均输入约 10K：TTFT 降低约 6%；</p>
-</li>
-<li><p>LongBench V2，平均输入约 130K：TTFT 降低约 11%～12%；</p>
-</li>
-<li><p>Prompt 越长，Skip-Softmax 带来的收益通常越明显。不过，它仍然属于近似计算。在 LongBench V1 上，50% 稀疏率对应的准确率由 47.79 下降到 46.87，下降约 0.92 个百分点。因此，587.18 更适合描述为“经过 NVIDIA 实验验证的推荐起始值”，而不是无损或通用默认值。</p>
-</li>
+<li>能够跳过约一半低贡献 Attention Block；</li>
+<li>可以获得较明确的 Prefill 和 TTFT 收益；</li>
+<li>相比更激进的 60%～90% 稀疏率，精度风险相对可控；</li>
+<li>适合作为性能与模型质量之间的折中起点。</li>
 </ul>
-<p>发布于 2026-08-31 17:56・北京<br>如何学好abaqus？<br>导读：本文作者江丙云，分享了他从Abaqus新手小白到大神的学习经验，希望对你有所帮助。仿真高研院致力于帮助零基础小白掌握企业级仿真能力，推出「abaqus结构仿真双证班」，让你不用再重…导读：本文作者江丙云，分享了他从Abaqus新手小白到大神的学习经验，希望对你有所帮助。仿真高研院致力于帮助零基础小白掌握企业级仿真能力，推出「abaqus结构仿真双证班」，让你不用再…</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/LLM%20%E6%8E%A8%E7%90%86%E4%B8%8E%E6%9E%B6%E6%9E%84/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6%E4%B8%8E%E6%9E%B6%E6%9E%84%E4%B9%8B%E4%BA%89/2026-XX-sglang-skip-softmax-prefill-ttft/asset/3aebe12c2b.jpg" alt="图片"><br>仿真秀App</p>
-<p>100+热议</p>
-<p>​赞同 23​​添加评论​43 ​2 ​分享</p>
-<p>​申请转载​​</p>
+<p>在 NVIDIA 的端到端实验中，50% 目标稀疏率带来了以下效果：</p>
+<ul>
+<li>LongBench V1，平均输入约 10K：TTFT 降低约 6%；</li>
+<li>LongBench V2，平均输入约 130K：TTFT 降低约 11%～12%；</li>
+<li>Prompt 越长，Skip-Softmax 带来的收益通常越明显。</li>
+</ul>
+<p>不过，它仍然属于近似计算。在 LongBench V1 上，50% 稀疏率对应的准确率由 <code>47.79</code> 下降到 <code>46.87</code>，下降约 <code>0.92</code> 个百分点。因此，<code>587.18</code> 更适合描述为“经过 NVIDIA 实验验证的推荐起始值”，而不是无损或通用默认值。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2077815574114072128">https://zhuanlan.zhihu.com/p/2077815574114072128</a></li>
 </ul>
@@ -388,7 +449,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -483,6 +544,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>

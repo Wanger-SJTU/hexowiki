@@ -20,6 +20,8 @@
 
 <link rel="stylesheet" href="/hexowiki/css/style.css?v=0.3.9">
 
+<link rel="stylesheet" href="/hexowiki/vendor/katex/katex.min.css?v=0.3.9">
+
 <script>
   /* 在首次绘制前应用主题，避免闪白 */
   (function () {
@@ -234,7 +236,7 @@
     
     
     <div class="article__meta">
-      <span class="article__meta-item">最后更新于 <time datetime="Sun Nov 29">Sun Nov 29</time></span>
+      <span class="article__meta-item">最后更新于 <time datetime="Fri Dec 04">Fri Dec 04</time></span>
       
     </div>
     <div class="link-stats" aria-label="链接统计">
@@ -255,6 +257,26 @@
     <ul class="toc-box__list">
       
       <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#TLDR">TLDR</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#性能现象">性能现象</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#从模型架构角度为什么关注这个问题">从模型架构角度为什么关注这个问题</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#以-TopK-的分析和优化为例，说明从模型架构角度做-Kernel-优化关注哪些问题">以 TopK 的分析和优化为例，说明从模型架构角度做 Kernel 优化关注哪些问题</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
+        <a class="toc-box__link" href="#最后补充">最后补充</a>
+      </li>
+      
+      <li class="toc-box__item toc-box__item--h2">
         <a class="toc-box__link" href="#原文">原文</a>
       </li>
       
@@ -268,22 +290,14 @@
     <blockquote>
 <p><strong>【标注】</strong> tags: DSA、DeepSeek、decode kernel、性能优化、算子 ｜ 主题：系统与性能&#x2F;GPU 算子优化 ｜ 摘要：以 DSA decode kernel 为案例，从模型架构视角拆解 kernel 性能优化——瓶颈定位→访存&#x2F;计算重构→实测收益的完整方法论。 ｜ 联系：与昇腾 day5（DSA 线姊妹篇）、算子优化通用技巧与现状展望（方法论层）、CUDA RMSnorm 手写（入门实操层）构成「案例-方法-入门」算子优化三层。</p>
 </blockquote>
-<p>以 DSA decode kernel 为例谈模型架构视角下的 kernel  性能优化<br>YyWangCS</p>
-<p>数学与计算</p>
-<p>​关注他<br>SuSun、涮月亮的谪仙人 等 24 人赞同了该文章</p>
-<p>TLDR这篇文章以 DeepSeek Sparse Attention (DSA) decode kernel 的一个分析和优化为例，说明从模型架构的视角是怎么看待和分析 kernel 性能优化的。文章首先描述了 DSA decode kernel 随着 TopK 参数降低，kernel 理论算力利用率也同步降低的现象，并且说明了这种 计算越少亏的越多 的现象对于架构设计的影响。通过对不同 TopK 下的性能数据进行拟合可以发现这个现象是由于 kernel 本身存在和 TopK 个 KV 计算无关的固定开销项导致的。基于 intra-kernel tracing、流水线编排分析，可以找到一些具体的优化方法，比如通过下面描述的 CLC 延迟调度优化，可以将常见 workload 下 decode kernel 的端到端性能优化 12%，拟合得到的固定开销优化了接近 39%。相比单一的加速数字，更重要的是，这说明一部分固定开销可以通过改进任务交接和流水线编排来降低，也加深了我们对 TopK 等架构参数和实际成本关系的理解。</p>
-<p>性能现象关于 DSA 的 core attention 性能，相比 prefill kernel，decode kernel 的理论算力利用率（% of theoretical peak）要明显更低一些，因此更值得关注。decode kernel 性能存在一个现象：虽然在 head_num H&#x3D;128、topk&#x3D;2048 这种配置下可以做到大约 50% 的理论峰值算力，但是随着 H 下降到 64 或者 TopK 从 2048 降到 640，理论峰值算力利用率都会明显下降。比如 H&#x3D;128 的配置下，TopK 从 2048 降到 640，虽然绝对延迟仍然是明显下降了的，但是kernel 的理论算力利用率也从 50% 下降到 40% ；head_num 从 128 降至 64 的影响更为显著。</p>
-<p>从模型架构角度为什么关注这个问题这种现象对于模型架构设计并不是好消息。对于大模型 decode，一个核心目标就是在满足单请求输出速度的前提下尽可能提高服务并发。TopK 和 head_num 都是在 attention 计算效果和成本之间进行平衡的关键参数。如果降低这些参数带来的实际加速明显低于理论计算量的下降，仅按照 FLOPs 估算就会高估架构调整的实际性能收益。简单来说，为了提升整体 decode 吞吐，可能需要选择更低的 TopK 参数来降低 kernel 延迟，但是降低 TopK 参数的代价是更低的计算效率，出现了 计算越少亏的越多 的现象。</p>
-<p>以 TopK 的分析和优化为例，说明从模型架构角度做 Kernel 优化关注哪些问题通常认为，这种随着 Topk 降低的计算效率下降，是因为存在 query 加载、output输出等不随 TopK 变化的固定开销，在 TopK 比较低的时候这些固定开销占比更高。这里可以通过实际性能测试确认这个开销的存在，比如通过设置不同的 TopK 取值，[640, 768, 896, …, 1920, 2048, 2176]，然后测试算子性能，发现可以非常好的拟合出一条 y&#x3D;ax+b 形式的直线，其中 x 代表 TopK，而这个直线在 x&#x3D;0 时候的值 b 其实就可以看作这个固定开销。在 TopK&#x3D;640 的时候，这个固定开销占整个 kernel 时间的 30% 以上，因此是计算效率低的一个重要原因。</p>
-<p>我们可以通过 intra-kernel tracing、流水线编排分析来定位这些固定开销的原因。下面举一个之前发现的具体优化的例子。在 head_num&#x3D;128 的情况下 FlashMLA 会通过 Cluster Launch Control (CLC) 机制实现 persistent kernel。我们定义一个请求的完整 attention 计算为一个任务：对于一个请求中的 query，加载这个 query 的 128 个 head，然后逐步遍历选中的全部 KV 并完成计算，最终得到完整的输出。GPU SM 在处理完一个任务之后会自动执行通过 CLC 获取到的下一个任务。</p>
-<p>在两个任务交接过程中，希望能够把下一个任务的 CLC 查询（即通过 CLC 动态查询下一个 query 是哪个）、Q加载等和当前任务的 KV 计算尽量并行，降低固定开销。当前实现中，warp10 （同时负责 KV 加载和 CLC 查询）在加载当前任务的 KV 前，会先等待 CLC 响应缓冲区复用，再发起后续任务的 CLC 查询。CLC 查询结果写在 shared memory 的响应缓冲区中，其他 warp 需要先读走其中的任务坐标；如果仍有角色没有读完，下一次查询就必须等待，进而阻塞当前任务的 KV 加载。此外，CLC 提前完成还可能会让后续任务更早发布，使下一任务的 Q 更早发起加载。Q 与 KV 虽然由不同 warp 发起，Q 加载仍可能通过共享缓存和存储资源影响当前 KV 的传输完成，进而影响整体性能。<br>基于这个分析，可以实现 CLC 延迟调度优化：不是在当前任务 KV 加载之前就触发下一个任务的 CLC 请求，而是在当前任务的 KV 完成一部分之后执行。这样既能保留任务交接中的 overlap，又能降低 CLC 查询和后续 Q 加载对当前任务 KV 读取的影响。具体延后位置可以通过实验选择。</p>
+<h2 id="TLDR"><a href="#TLDR" class="headerlink" title="TLDR"></a>TLDR</h2><p>这篇文章以 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=DeepSeek+Sparse+Attention&zhida_source=entity">DeepSeek Sparse Attention</a> (DSA) decode kernel 的一个分析和优化为例，说明从模型架构的视角是怎么看待和分析 kernel 性能优化的。文章首先描述了 DSA decode kernel 随着 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=TopK&zhida_source=entity">TopK</a> 参数降低，kernel 理论算力利用率也同步降低的现象，并且说明了这种 <strong>计算越少亏的越多</strong> 的现象对于架构设计的影响。通过对不同 TopK 下的性能数据进行拟合可以发现这个现象是由于 kernel 本身存在和 TopK 个 KV 计算无关的固定开销项导致的。基于 intra-kernel tracing、流水线编排分析，可以找到一些具体的优化方法，比如通过下面描述的 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=CLC+%E5%BB%B6%E8%BF%9F%E8%B0%83%E5%BA%A6%E4%BC%98%E5%8C%96&zhida_source=entity">CLC 延迟调度优化</a>，可以将常见 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=workload&zhida_source=entity">workload</a> 下 decode kernel 的<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=%E7%AB%AF%E5%88%B0%E7%AB%AF%E6%80%A7%E8%83%BD&zhida_source=entity">端到端性能</a>优化 12%，拟合得到的固定开销优化了接近 39%**。**相比单一的加速数字，更重要的是，这说明一部分固定开销可以通过改进任务交接和流水线编排来降低，也加深了我们对 TopK 等架构参数和实际成本关系的理解。</p>
+<h2 id="性能现象"><a href="#性能现象" class="headerlink" title="性能现象"></a>性能现象</h2><p>关于 DSA 的 core attention 性能，相比 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=prefill+kernel&zhida_source=entity">prefill kernel</a>，decode kernel 的理论算力利用率（% of theoretical peak）要明显更低一些，因此更值得关注。decode kernel 性能存在一个现象：虽然在 head_num H&#x3D;128、topk&#x3D;2048 这种配置下可以做到大约 50% 的理论峰值算力，但是随着 H 下降到 64 或者 TopK 从 2048 降到 640，理论峰值<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=3&q=%E7%AE%97%E5%8A%9B%E5%88%A9%E7%94%A8%E7%8E%87&zhida_source=entity">算力利用率</a>都会明显下降。比如 H&#x3D;128 的配置下，TopK 从 2048 降到 640，虽然绝对延迟仍然是明显下降了的，但是kernel 的理论算力利用率也从 50% 下降到 40% ；head_num 从 128 降至 64 的影响更为显著。</p>
+<h2 id="从模型架构角度为什么关注这个问题"><a href="#从模型架构角度为什么关注这个问题" class="headerlink" title="从模型架构角度为什么关注这个问题"></a>从模型架构角度为什么关注这个问题</h2><p>这种现象对于模型架构设计并不是好消息。对于大模型 decode，一个核心目标就是在满足单请求输出速度的前提下尽可能提高服务并发。TopK 和 head_num 都是在 attention 计算效果和成本之间进行平衡的关键参数。如果降低这些参数带来的实际加速明显低于理论计算量的下降，仅按照 FLOPs 估算就会高估架构调整的实际性能收益。简单来说，为了提升整体 decode 吞吐，可能需要选择更低的 TopK 参数来降低 kernel 延迟，但是降低 TopK 参数的代价是更低的计算效率，出现了 <strong>计算越少亏的越多</strong> 的现象。</p>
+<h2 id="以-TopK-的分析和优化为例，说明从模型架构角度做-Kernel-优化关注哪些问题"><a href="#以-TopK-的分析和优化为例，说明从模型架构角度做-Kernel-优化关注哪些问题" class="headerlink" title="以 TopK 的分析和优化为例，说明从模型架构角度做 Kernel 优化关注哪些问题"></a>以 TopK 的分析和优化为例，说明从模型架构角度做 Kernel 优化关注哪些问题</h2><p>通常认为，这种随着 Topk 降低的计算效率下降，是因为存在 query 加载、output输出等不随 TopK 变化的固定开销，在 TopK 比较低的时候这些固定开销占比更高。这里可以通过实际性能测试确认这个开销的存在，比如通过设置不同的 TopK 取值，[640, 768, 896, …, 1920, 2048, 2176]，然后测试算子性能，发现可以非常好的拟合出一条 <span class="math-tex" data-display="0" data-tex="y=ax+b"></span> 形式的直线，其中 x 代表 TopK，而这个直线在 <span class="math-tex" data-display="0" data-tex="x=0"></span> 时候的值 <span class="math-tex" data-display="0" data-tex="b"></span> 其实就可以看作这个固定开销。在 TopK&#x3D;640 的时候，这个固定开销占整个 kernel 时间的 30% 以上，因此是计算效率低的一个重要原因。</p>
+<p>我们可以通过 intra-kernel tracing、流水线编排分析来定位这些固定开销的原因。下面举一个之前发现的具体优化的例子。在 head_num&#x3D;128 的情况下 FlashMLA 会通过 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=Cluster&zhida_source=entity">Cluster</a> Launch Control (CLC) 机制实现 persistent kernel。我们定义一个请求的完整 attention 计算为一个<strong>任务</strong>：对于一个请求中的 query，加载这个 query 的 128 个 head，然后逐步遍历选中的全部 KV 并完成计算，最终得到完整的输出。<a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=GPU+SM&zhida_source=entity">GPU SM</a> 在处理完一个任务之后会自动执行通过 CLC 获取到的下一个任务。</p>
+<p>在两个任务交接过程中，希望能够把下一个任务的 CLC 查询（即通过 CLC 动态查询下一个 query 是哪个）、Q加载等和当前任务的 KV 计算尽量并行，降低固定开销。当前实现中，warp10 （同时负责 KV 加载和 CLC 查询）在加载当前任务的 KV 前，会先等待 CLC 响应缓冲区复用，再发起后续任务的 CLC 查询。CLC 查询结果写在 <a target="_blank" rel="noopener" href="https://zhida.zhihu.com/search?content_id=287228875&content_type=Article&match_order=1&q=shared+memory&zhida_source=entity">shared memory</a> 的响应缓冲区中，其他 warp 需要先读走其中的任务坐标；如果仍有角色没有读完，下一次查询就必须等待，进而阻塞当前任务的 KV 加载。此外，CLC 提前完成还可能会让后续任务更早发布，使下一任务的 Q 更早发起加载。Q 与 KV 虽然由不同 warp 发起，Q 加载仍可能通过共享缓存和存储资源影响当前 KV 的传输完成，进而影响整体性能。<br>基于这个分析，可以实现 <strong>CLC 延迟调度优化</strong>：不是在当前任务 KV 加载之前就触发下一个任务的 CLC 请求，而是在当前任务的 KV 完成一部分之后执行。这样既能保留任务交接中的 overlap，又能降低 CLC 查询和后续 Q 加载对当前任务 KV 读取的影响。具体延后位置可以通过实验选择。</p>
 <p>从 kernel 端到端性能来说，在 B&#x3D;256、MTP&#x3D;3、H128、TopK&#x3D;640 (128 SWA+512 sparse KV) 这种常见的 decode 场景，这种方式可以把整个 decode kernel 的性能优化 12% 左右（相比当前 FlashMLA 最新的 commit: 395cb3a），对应端到端理论计算峰值效率从 40% 优化到 45%。从端到端性能的角度 12% 不算非常明显，但是通过拟合得到的固定开销项优化了 38.7%，这个对于架构设计的理解更为重要。相对 head_num&#x3D;64 面临的 shared memory 空间不足、流水线深度不够等困难导致相比 head_num＝128 理论计算效率的明显下降；这种针对 TopK 参数可以优化的结果是非常好的信号，至少说明了 TopK 参数设计中面临的固定开销并不一定是硬件架构层面的瓶颈，从计算效率的角度 TopK 参数的选择会灵活很多。当然，最终选择仍然需要结合模型质量和端到端成本综合考虑。</p>
-<p>最后补充这个例子其实更多的不是在说一个具体优化，而是在说明同样对于一个 kernel 优化来说，从模型架构设计的角度是有一些独特的视角的，即更关注 kernel 优化本身对于架构设计的一些决策影响。在当前算力受到极大约束的情况下，我们需要对架构进行更为深刻的认知来弥补算力上的差距，因此希望分享一下自己的看法。需要说明的是，DSA 的性能优化并不是我所擅长的领域，也并非当前的工作内容，只是假期业余时间所做的分析，验证也来自个人租的机器，因此如果有任何的错误和理解不到位的地方都来自我本人，欢迎讨论和纠正。</p>
-<p>编辑于 2026-11-10 16:05・上海<br>性能优化</p>
-<p>找不到小批量加工？1件起做，精度0.005mm，全工艺支持<br>上海专业小批量多品种非标零件加工，提供四轴五轴CNC&#x2F;数控车&#x2F;慢丝&#x2F;3D打印服务。设备齐全，擅长不锈钢、铝、钛、塑料、陶瓷及稀有材料加工。单件起做，加工精度达0.005mm，3-10天快速交付，解决您的精密制造难题，欢迎咨询。查看详情上海专业小批量多品种非标零件加工，提供四轴五轴CNC&#x2F;数控车&#x2F;慢丝&#x2F;3D打印服务。设备齐全，擅长不锈钢、铝、钛、塑料、陶瓷及稀有材料加工。单件起做，加工精度达0.005mm，3-10天快速交付，解决您的精密制造难题，欢迎咨询。 查看详情</p>
-<p><img loading="lazy" decoding="async" src="/hexowiki/images/collections/1.docs/%E7%B3%BB%E7%BB%9F%E4%B8%8E%E6%80%A7%E8%83%BD/GPU%20%E7%AE%97%E5%AD%90%E4%BC%98%E5%8C%96/2026-XX-dsa-decode-kernel-optimization/asset/af2b764574_v2-06d4547bb149a1405b7a7734974fd66d_xl.webp_source_d6434cab" alt="图片"><br>莱图加机械加工的广告</p>
-<p>​赞同 24​​添加评论​28 ​1 ​分享</p>
-<p>​申请转载​​</p>
+<h2 id="最后补充"><a href="#最后补充" class="headerlink" title="最后补充"></a>最后补充</h2><p>这个例子其实更多的不是在说一个具体优化，而是在说明同样对于一个 kernel 优化来说，从模型架构设计的角度是有一些独特的视角的，即更关注 kernel 优化本身对于架构设计的一些决策影响。在当前算力受到极大约束的情况下，我们需要对架构进行更为深刻的认知来弥补算力上的差距，因此希望分享一下自己的看法。需要说明的是，DSA 的性能优化并不是我所擅长的领域，也并非当前的工作内容，只是假期业余时间所做的分析，验证也来自个人租的机器，因此如果有任何的错误和理解不到位的地方都来自我本人，欢迎讨论和纠正。</p>
 <h2 id="原文"><a href="#原文" class="headerlink" title="原文"></a>原文</h2><ul>
 <li><strong>原始链接</strong>：<a target="_blank" rel="noopener" href="https://zhuanlan.zhihu.com/p/2103451501632960330">https://zhuanlan.zhihu.com/p/2103451501632960330</a></li>
 </ul>
@@ -330,7 +344,7 @@
 
 
   <footer class="article__footer" id="page-footer">
-    <p class="article__footer-line">本页面最后修改于 Sun Nov 29。</p>
+    <p class="article__footer-line">本页面最后修改于 Fri Dec 04。</p>
     <p class="article__footer-line">
       <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh" rel="license noopener" target="_blank">除非另有说明，本站内容采用 CC BY-SA 4.0 许可协议授权。</a>
     </p>
@@ -425,6 +439,26 @@
 <script src="/hexowiki/js/graph.js?v=0.3.9" defer></script>
 
 
+
+<script src="/hexowiki/vendor/katex/katex.min.js?v=0.3.9" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!window.katex) return;
+    var nodes = document.querySelectorAll('.math-tex');
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i];
+      var tex = node.getAttribute('data-tex') || '';
+      if (!tex) continue;
+      try {
+        window.katex.render(tex, node, {
+          displayMode: node.getAttribute('data-display') === '1',
+          throwOnError: false,
+          strict: false
+        });
+      } catch (err) { /* 单条公式失败不影响正文 */ }
+    }
+  });
+</script>
 
 
 </body>
